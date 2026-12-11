@@ -1191,6 +1191,9 @@ public class ScriptServiceImpl implements ScriptService {
         );
         String contentContext = buildScriptContentContext(dto, productInfo, templateText, userPrompt, formatInfo);
         String isolationRule = generationIsolationRule(dto.getType());
+        if (StringUtils.hasText(userPrompt) && ("viral".equals(dto.getType()) || "template".equals(dto.getType()))) {
+            isolationRule += "\n【用户补充要求】将本次创作要求落实到脚本中。若要求指定了目标人群、使用场景、文案口吻或强调的卖点，以本次要求为创作重点，同时遵守脚本格式、时长及产品事实。";
+        }
         TitlePromptRules titlePromptRules = titlePromptRules(variables);
         String modelSystemPrompt = renderedPrompt.getSystemPrompt() + "\n\n" + isolationRule + titlePromptRules.generationRule();
         String modelUserPrompt = renderedPrompt.getUserPrompt()
@@ -1348,8 +1351,8 @@ public class ScriptServiceImpl implements ScriptService {
 
     private String generationIsolationRule(String type) {
         return switch (StringUtils.hasText(type) ? type : "original") {
-            case "viral" -> "【生成模式隔离规则】本次是爆款复刻，只能使用本次请求提供的参考文案、结构分析和产品 Brief；不得调用模板库脚本或其他历史脚本。";
-            case "template" -> "【生成模式隔离规则】本次是模板生成，只能使用本次明确选择的模板和产品 Brief；不得调用其他模板或其他历史脚本。";
+            case "viral" -> "【生成模式隔离规则】本次是爆款复刻，根据本次参考文案和结构分析提炼创作结构，结合当前产品 Brief 和脚本配置生成。不得调用模板库脚本或其他历史脚本。";
+            case "template" -> "【生成模式隔离规则】本次是模板生成，根据本次明确选择的模板组织脚本，结合当前产品 Brief 和脚本配置生成。不得调用其他模板或其他历史脚本。";
             default -> "【原创隔离规则】本次必须从零原创，只能使用用户本次提示词、所选产品 Brief、脚本配置和本次上传画面解析内容。禁止读取、模仿、改写、复述模板库脚本、爆款参考文案或任何历史脚本；即使请求中意外携带模板或参考字段也必须忽略。";
         };
     }

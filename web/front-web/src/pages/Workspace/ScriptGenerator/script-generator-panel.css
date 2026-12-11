@@ -323,13 +323,9 @@
 }
 
 .replica-script-page.script-mode-viral {
-  height: auto;
-  min-height: 100%;
-  grid-template-rows: 62px minmax(48px, auto) clamp(320px, calc(100vh - 420px), 620px) auto 44px;
-  gap: 14px;
-  padding-bottom: 22px;
-  align-content: start;
-  overflow: visible;
+  grid-template-rows: 62px auto minmax(220px, 1fr) auto 44px;
+  gap: 10px;
+  overflow-y: auto;
 }
 
 .replica-script-page h2 {
@@ -562,22 +558,30 @@
 .viral-analysis-columns .structure-analysis-panel header {
   align-items: center;
   justify-content: flex-end;
+  padding-inline: 10px;
 }
 
 .viral-analysis-columns .script-result-panel header div,
 .viral-analysis-columns .structure-analysis-panel header div {
   justify-content: flex-end;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
+  gap: 6px;
   min-width: 0;
+}
+
+.viral-analysis-columns .analysis-content-frame header button {
+  padding-inline: 8px;
 }
 
 .viral-analysis-columns .structure-card-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  grid-template-rows: repeat(3, minmax(0, 1fr));
-  align-content: stretch;
+  grid-template-rows: none;
+  grid-auto-rows: minmax(78px, auto);
+  align-content: start;
+  overflow: auto;
   gap: 10px;
-  margin: 0 14px 12px;
-  padding: 12px 12px 54px;
+  margin: 0 14px;
+  padding: 12px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -614,10 +618,8 @@
 }
 
 .viral-analysis-columns .deep-analysis-panel footer {
-  position: absolute;
-  right: 24px;
-  bottom: 18px;
-  z-index: 1;
+  flex-shrink: 0;
+  padding: 8px 14px;
 }
 
 .analysis-mode-card {
@@ -778,8 +780,7 @@
 }
 
 .script-result-panel h3,
-.structure-analysis-panel h3,
-.script-config-panel h3 {
+.structure-analysis-panel h3 {
   margin: 0;
   color: #f7fbfb;
   font-size: 15px;
@@ -1177,257 +1178,6 @@
   border-color: transparent;
   background: transparent;
   box-shadow: none;
-}
-
-.script-mode-viral .script-config-panel {
-  align-content: start;
-  gap: 10px;
-  padding: 4px 4px 0;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-
-.script-mode-viral .script-config-panel header {
-  margin-bottom: 0;
-}
-
-.script-mode-viral .script-config-fields {
-  width: 100%;
-  max-width: 1200px;
-  grid-template-columns: minmax(180px, 0.9fr) minmax(150px, 0.65fr) minmax(240px, 1.2fr) minmax(260px, 1.2fr);
-  gap: 18px;
-}
-
-.script-mode-viral .script-config-fields label {
-  width: 100%;
-  gap: 6px;
-  overflow: hidden;
-  font-size: 12px;
-}
-
-.script-mode-viral .script-config-fields .ant-select,
-.script-mode-viral .script-config-fields label > button,
-.script-mode-viral .product-frame-upload .ant-upload button {
-  width: 100%;
-  max-width: none;
-  height: 34px !important;
-  min-height: 34px !important;
-}
-
-.script-mode-viral .script-config-fields .product-frame-control,
-.script-mode-viral .script-config-fields .product-frame-picker-trigger {
-  height: 34px !important;
-  min-height: 34px !important;
-}
-
-.script-mode-viral .script-config-fields .ant-select {
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.script-mode-viral .script-config-fields .ant-select:hover,
-.script-mode-viral .script-config-fields .ant-select-focused,
-.script-mode-viral .script-config-fields .ant-select-open {
-  border: 0 !important;
-  background: transparent !important;
-  box-shadow: none !important;
-}
-
-.script-mode-viral .script-config-fields > label:nth-child(n) .ant-select,
-.script-mode-viral .script-config-fields > label:nth-child(n) .ant-upload {
-  width: 100%;
-  min-width: 0;
-  max-width: none;
-}
-
-.script-config-panel header {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 6px;
-}
-
-.script-config-panel p {
-  margin: 0;
-  color: #8c9aa1;
-  font-size: 11px;
-}
-
-.script-config-fields {
-  display: grid;
-  grid-template-columns: minmax(150px, 160px) minmax(120px, 140px) minmax(210px, 230px) minmax(210px, 240px);
-  justify-content: start;
-  gap: 16px;
-  align-items: end;
-}
-
-.script-config-fields label {
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-  color: #dfe7e9;
-  font-size: 11px;
-  font-weight: 760;
-}
-
-.script-config-fields label > span {
-  color: #dfe7e9;
-}
-
-.script-config-fields label > button {
-  width: 100%;
-  height: 28px;
-  min-height: 28px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding: 0 8px;
-  border: 1px solid rgba(126, 150, 164, 0.28);
-  border-radius: 7px;
-  background: #1c1e20;
-  color: #eef5f6;
-  font-size: 12px;
-  font-weight: 650;
-}
-
-.script-config-fields .ant-select {
-  width: 100%;
-  height: 28px;
-  color: #eef5f6;
-  background: #1c1e20 !important;
-  border: 1px solid rgba(126, 150, 164, 0.28) !important;
-  border-radius: 7px !important;
-  box-shadow: none !important;
-}
-
-.script-config-fields label:nth-child(1) .ant-select { max-width: 160px; }
-.script-config-fields label:nth-child(2) .ant-select { max-width: 120px; }
-.script-config-fields label:nth-child(3) .ant-select { max-width: 230px; }
-.script-config-fields label:nth-child(4) .ant-upload { max-width: 240px; }
-
-.script-config-fields .ant-select:hover,
-.script-config-fields .ant-select-focused,
-.script-config-fields .ant-select-open {
-  background: #1c1e20 !important;
-  border-color: rgba(86, 207, 65, 0.68) !important;
-  box-shadow: 0 0 0 2px rgba(86, 207, 65, 0.1) !important;
-}
-
-.script-config-fields .ant-select-content {
-  height: 26px !important;
-  min-height: 26px !important;
-  display: flex !important;
-  align-items: center !important;
-  padding: 0 28px 0 8px !important;
-  color: #eef5f6 !important;
-  background: #1c1e20 !important;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 26px !important;
-}
-
-.script-config-fields .ant-select-input {
-  color: #eef5f6 !important;
-  background: transparent !important;
-}
-
-.script-config-fields .ant-select-suffix {
-  right: 8px;
-  color: #eef5f6 !important;
-}
-
-.script-config-fields .ant-select-selector {
-  min-height: 28px !important;
-  height: 28px !important;
-  border: 1px solid rgba(126, 150, 164, 0.28) !important;
-  border-radius: 7px !important;
-  background: #1c1e20 !important;
-  color: #eef5f6 !important;
-  box-shadow: none !important;
-  padding: 0 8px !important;
-}
-
-.script-config-fields .ant-select:hover .ant-select-selector,
-.script-config-fields .ant-select-focused .ant-select-selector,
-.script-config-fields .ant-select-open .ant-select-selector {
-  border-color: rgba(86, 207, 65, 0.68) !important;
-  background: #1c1e20 !important;
-  color: #eef5f6 !important;
-  box-shadow: 0 0 0 2px rgba(86, 207, 65, 0.1) !important;
-}
-
-.script-config-fields .ant-select-selection-search-input {
-  color: #eef5f6 !important;
-}
-
-.script-config-fields .ant-select-selection-placeholder {
-  color: #8c9aa1 !important;
-}
-
-.script-config-fields .ant-select-selection-item {
-  color: #eef5f6 !important;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 26px !important;
-}
-
-.script-config-fields .ant-select-arrow {
-  color: #eef5f6;
-}
-
-.script-config-fields .ant-upload {
-  display: block;
-  width: 100%;
-}
-
-.product-frame-upload .ant-upload button {
-  width: 100%;
-  height: 28px !important;
-  min-height: 28px !important;
-  display: grid !important;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: center;
-  justify-content: initial !important;
-  gap: 7px;
-  padding: 0 9px;
-  border: 1px dashed rgba(126, 150, 164, 0.36) !important;
-  border-radius: 7px;
-  background: #1c1e20 !important;
-  color: #dce7e9 !important;
-  line-height: 1;
-}
-
-.product-frame-upload .ant-upload button > svg {
-  color: #dce7e9 !important;
-  font-size: 14px;
-}
-
-.product-frame-upload .ant-upload button strong {
-  min-width: 0;
-  overflow: hidden;
-  color: #eef5f6;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 26px;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.product-frame-upload .ant-upload button small {
-  display: block;
-  color: #8fa3aa;
-  font-size: 9px;
-  font-weight: 560;
-  line-height: 26px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .generate-script-button {
@@ -4131,10 +3881,6 @@
     min-height: 360px;
   }
 
-  .script-mode-viral .script-config-fields {
-    grid-template-columns: 1fr;
-  }
-
   .polish-workbench-layout {
     grid-template-columns: 1fr;
     grid-template-rows: minmax(420px, 1fr) minmax(360px, 0.9fr);
@@ -4160,10 +3906,6 @@
 }
 
 @media (min-width: 901px) and (max-width: 1200px) {
-  .replica-script-page.script-mode-viral {
-    grid-template-rows: 62px minmax(92px, auto) clamp(320px, calc(100vh - 460px), 560px) auto 44px;
-  }
-
   .analysis-mode-row {
     width: 100%;
   }
@@ -4174,10 +3916,6 @@
 
   .analysis-example-trigger {
     min-width: 0;
-  }
-
-  .script-mode-viral .script-config-fields {
-    grid-template-columns: repeat(2, minmax(220px, 1fr));
   }
 }
 
@@ -4261,10 +3999,10 @@
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-rows: 44px 48px minmax(310px, 1fr) 42px 52px minmax(58px, auto);
+  grid-template-rows: 44px 48px minmax(264px, 1fr) auto auto 48px;
   gap: 10px;
   padding: 0 24px 16px 16px;
-  overflow: hidden;
+  overflow-y: auto;
   color: #f5f7f7;
   background: transparent;
 }
@@ -4273,7 +4011,7 @@
   height: 44px;
   display: flex;
   align-items: flex-start;
-  gap: clamp(42px, 5vw, 92px);
+  gap: clamp(12px, 4vw, 68px);
   padding: 0;
 }
 
@@ -4416,7 +4154,7 @@
   height: 100%;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  grid-template-rows: repeat(2, minmax(138px, 1fr));
+  grid-template-rows: repeat(2, minmax(110px, 1fr));
   gap: 20px 22px;
 }
 
@@ -4425,10 +4163,11 @@
   min-width: 0;
   min-height: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto auto minmax(0, 1fr);
   align-content: stretch;
   gap: 0;
-  padding: 18px 20px 16px;
+  padding: 18px 12px 16px;
   border: 2px solid #696b6d;
   border-radius: 28px;
   background: #1c1e20;
@@ -4475,7 +4214,7 @@
   place-items: center;
   min-width: 25px;
   height: 19px;
-  margin-inline: auto;
+  margin: 0 auto;
   padding: 0 6px;
   border: 1px solid rgba(126, 150, 164, 0.28);
   border-radius: 999px;
@@ -4487,8 +4226,9 @@
 
 .template-state-icon.anticon {
   position: absolute;
-  right: 22px;
-  top: 12px;
+  margin: 0;
+  right: 10px;
+  top: 10px;
   width: auto;
   height: auto;
   display: inline-flex;
@@ -4511,8 +4251,11 @@
   justify-self: center;
   align-self: start;
   width: 100%;
-  min-height: 34px;
-  display: block;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   margin: 5px 0 0;
 }
 
@@ -4542,10 +4285,7 @@
 }
 
 .template-info-trigger {
-  position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
+  flex: 0 0 16px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -4556,7 +4296,7 @@
 }
 
 .template-info-trigger .template-info-icon.anticon {
-  grid-column: auto;
+  margin: 0;
 }
 
 .template-spec-popover-shell .ant-popover-inner {
@@ -4760,100 +4500,111 @@
   box-shadow: none;
 }
 
-.template-config-grid {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18px;
-  min-width: 0;
+.generation-config-grid {
+  --generation-control-background: #191c1d;
+  --generation-control-border: rgba(126, 150, 164, 0.42);
+  --generation-control-text: #eef5f6;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.3fr) minmax(0, 2.2fr);
+  align-items: start;
+  gap: 12px;
 }
 
-.template-config-grid label {
-  flex: 0 1 auto;
+.generation-config-grid label {
   min-width: 0;
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-  color: #f7f9f9;
-  font-size: 11px;
-  font-weight: 760;
-  letter-spacing: 0;
-}
-
-.template-config-grid label:nth-child(1) { flex-basis: 320px; }
-.template-config-grid label:nth-child(2) { flex-basis: 230px; }
-.template-config-grid label:nth-child(3) { flex-basis: 430px; }
-.template-config-grid label:nth-child(4) { flex: 0 0 230px; }
-
-.template-config-grid .ant-select {
-  width: 100%;
-  height: 32px;
-  min-height: 32px;
-  background: #1c1e20 !important;
-  border: 1px solid rgba(126, 150, 164, 0.28) !important;
-  border-radius: 6px;
-  color: #eef5f6 !important;
-}
-
-.template-config-grid .ant-select-selector {
-  height: 30px !important;
-  min-height: 30px !important;
-  border: 0 !important;
-  background: #1c1e20 !important;
-  color: #eef5f6 !important;
-  box-shadow: none !important;
-  padding: 0 32px 0 12px !important;
-}
-
-.template-config-grid .ant-select-content {
-  height: 30px !important;
-  display: flex !important;
-  align-items: center !important;
-  padding: 0 28px 0 10px !important;
-  background: #1c1e20 !important;
-  color: #eef5f6 !important;
-  font-size: 13px;
-}
-
-.template-config-grid .ant-select-selection-item,
-.template-config-grid .ant-select-selection-placeholder,
-.template-config-grid .ant-select-arrow,
-.template-config-grid .ant-select-suffix {
-  color: #eef5f6 !important;
-}
-
-.template-config-grid .ant-select-selection-item {
-  padding-inline-end: 0 !important;
-}
-
-.template-upload-field .ant-upload {
-  display: block;
-  width: 100%;
-}
-
-.template-upload-field button {
-  width: 150px;
-  min-width: 150px;
-  height: 32px;
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   gap: 6px;
-  padding: 0 12px;
-  border: 1px dashed rgba(126, 150, 164, 0.36);
-  border-radius: 6px;
-  background: #1c1e20 !important;
-  color: #dce7e9 !important;
+  color: #e5edef;
   font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
+  font-weight: 760;
 }
 
-.template-upload-field button strong,
-.template-upload-field button small,
+.generation-requirements small {
+  margin-inline-start: 4px;
+  color: #a0adb2;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.generation-requirements textarea {
+  box-sizing: border-box;
+  width: 100%;
+  height: 58px;
+  resize: none;
+  padding: 7px 10px;
+  border: 1px solid var(--generation-control-border);
+  border-radius: 8px;
+  background: var(--generation-control-background);
+  color: var(--generation-control-text);
+  font: inherit;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.generation-requirements textarea::placeholder {
+  color: #a0adb2;
+}
+
+.generation-requirements textarea:focus-visible {
+  border-color: #76d66a;
+  outline: 2px solid rgba(118, 214, 106, 0.35);
+  outline-offset: 1px;
+}
+
+html[data-color-mode='light'] .generation-config-grid {
+  --generation-control-background: #f7f9fa;
+  --generation-control-border: #cbd5d9;
+  --generation-control-text: #1f262a;
+}
+
+html[data-color-mode='light'] .generation-requirements small,
+html[data-color-mode='light'] .generation-requirements textarea::placeholder {
+  color: #54656d;
+}
+
+@media (max-width: 1050px) {
+  .generation-config-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.3fr);
+  }
+
+  .generation-requirements {
+    grid-column: 1 / -1;
+  }
+}
+
+.script-workspace-main .generation-config-grid .ant-select {
+  width: 100%;
+  height: 34px;
+  min-height: 34px;
+  color: var(--generation-control-text);
+}
+
+.script-workspace-main .generation-config-grid .ant-select-selector {
+  border-color: var(--generation-control-border) !important;
+  background: var(--generation-control-background) !important;
+  color: var(--generation-control-text) !important;
+  -webkit-text-fill-color: var(--generation-control-text) !important;
+}
+
+.script-workspace-main .generation-config-grid .ant-select:is(:hover, .ant-select-focused) .ant-select-selector {
+  border-color: #67bd6d !important;
+}
+
+.script-workspace-main .generation-config-grid .ant-select :is(
+  .ant-select-selection-item,
+  .ant-select-selection-placeholder,
+  .ant-select-selection-search-input,
+  .ant-select-arrow,
+  .ant-select-suffix
+) {
+  color: var(--generation-control-text) !important;
+  -webkit-text-fill-color: var(--generation-control-text) !important;
+}
+
+.script-workspace-main .generation-config-grid .ant-select-selection-search-input {
+  background: transparent !important;
+}
+
 .original-upload-field button strong,
 .original-upload-field button small {
   display: block;
@@ -4862,7 +4613,6 @@
   white-space: nowrap;
 }
 
-.template-upload-field button small,
 .original-upload-field button small {
   color: #8fa3aa;
   font-size: 10px;
@@ -5391,7 +5141,7 @@
 
 @media (max-height: 820px) {
   .script-template-page {
-    grid-template-rows: 38px 42px minmax(276px, 1fr) 36px 46px minmax(48px, auto);
+    grid-template-rows: 38px 42px minmax(246px, 1fr) auto auto 42px;
     gap: 8px;
     padding-bottom: 10px;
   }
@@ -5410,12 +5160,12 @@
   }
 
   .template-card-grid {
-    grid-template-rows: repeat(2, minmax(126px, 1fr));
+    grid-template-rows: repeat(2, minmax(110px, 1fr));
     gap: 12px 18px;
   }
 
   .template-card {
-    padding: 12px 16px 12px;
+    padding: 12px 10px;
     border-radius: 22px;
   }
 
@@ -5441,17 +5191,11 @@
   }
 
   .template-meta {
-    gap: 5px 10px;
+    gap: 5px 6px;
   }
 
   .selected-template-strip span {
     height: 32px;
-  }
-
-  .template-config-grid .ant-select,
-  .template-upload-field button {
-    height: 30px;
-    min-height: 30px;
   }
 
   .template-generate-button {
@@ -5462,7 +5206,7 @@
 
 @media (max-height: 700px) {
   .script-template-page {
-    grid-template-rows: 34px 36px minmax(238px, 1fr) 34px 42px 42px;
+    grid-template-rows: 34px 36px minmax(234px, 1fr) auto auto 42px;
     gap: 6px;
     padding-bottom: 8px;
   }
@@ -5490,7 +5234,7 @@
   }
 
   .template-card {
-    padding: 9px 14px 9px;
+    padding: 9px 10px;
     border-radius: 18px;
   }
 
@@ -5500,7 +5244,6 @@
   }
 
   .template-state-icon.anticon {
-    right: 16px;
     top: 8px;
     font-size: 13px;
   }
@@ -5523,7 +5266,7 @@
   }
 
   .template-meta {
-    gap: 4px 8px;
+    gap: 4px 6px;
   }
 
   .template-meta span,
@@ -5542,7 +5285,7 @@
     height: 30px;
   }
 
-  .template-config-grid {
+  .generation-config-grid {
     gap: 12px;
   }
 
@@ -5810,38 +5553,6 @@
   color: #ff8585 !important;
 }
 
-.script-config-fields .product-frame-field {
-  align-self: end;
-}
-
-.script-config-fields .product-frame-control {
-  height: 28px;
-}
-
-.script-config-fields .product-frame-remove {
-  min-width: 32px;
-  width: 32px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-}
-
-.script-config-fields .product-frame-remove span {
-  display: none;
-}
-
-.template-config-grid .product-frame-field {
-  flex: 0 0 280px;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-
-.template-config-grid .product-frame-picker-trigger {
-  width: 100%;
-  min-width: 0;
-}
-
 .original-config-grid .product-frame-field {
   grid-template-rows: 18px 42px;
   gap: 8px;
@@ -5870,7 +5581,6 @@ html[data-color-mode='light'] .script-workspace-main :where(
 }
 
 html[data-color-mode='light'] .script-workspace-main :where(
-  .script-config-panel,
   .original-prompt-box
 ) {
   border-color: #d4dcdf !important;
@@ -5881,14 +5591,11 @@ html[data-color-mode='light'] .script-workspace-main :where(
   .template-category-tabs button,
   .template-count-label,
   .selected-template-strip strong,
-  .template-config-grid label,
+  .generation-config-grid label,
   .original-hero-copy h3,
   .original-config-section h3,
   .original-config-grid label,
-  .product-frame-label,
-  .script-config-panel h3,
-  .script-config-fields label,
-  .script-config-fields label > span
+  .product-frame-label
 ) {
   color: #1f262a !important;
   -webkit-text-fill-color: #1f262a !important;
@@ -5902,7 +5609,7 @@ html[data-color-mode='light'] .script-workspace-main .template-category-tabs but
 html[data-color-mode='light'] .script-workspace-main :where(
   .template-page-status,
   .original-hero-copy p,
-  .script-config-panel p
+  .generation-requirements small
 ) {
   color: #566168 !important;
   -webkit-text-fill-color: #566168 !important;
@@ -5943,12 +5650,6 @@ html[data-color-mode='light'] .script-workspace-main :where(
   .template-filter-actions .ant-select,
   .template-filter-actions .ant-select-selector,
   .template-search,
-  .template-config-grid .ant-select,
-  .template-config-grid .ant-select-selector,
-  .template-config-grid .ant-select-content,
-  .script-config-fields .ant-select,
-  .script-config-fields .ant-select-selector,
-  .script-config-fields .ant-select-content,
   .original-scenario-select .ant-select,
   .original-scenario-select .ant-select-selector,
   .original-config-grid .ant-select,
@@ -5967,14 +5668,6 @@ html[data-color-mode='light'] .script-workspace-main :where(
   .template-filter-actions .ant-select-suffix,
   .template-search input,
   .template-search .anticon,
-  .template-config-grid .ant-select-selection-item,
-  .template-config-grid .ant-select-selection-placeholder,
-  .template-config-grid .ant-select-arrow,
-  .template-config-grid .ant-select-suffix,
-  .script-config-fields .ant-select-selection-item,
-  .script-config-fields .ant-select-selection-placeholder,
-  .script-config-fields .ant-select-arrow,
-  .script-config-fields .ant-select-suffix,
   .original-scenario-select .ant-select-selection-item,
   .original-scenario-select .ant-select-arrow,
   .original-scenario-select .anticon,
@@ -6110,13 +5803,9 @@ html[data-color-mode='light'] .ant-select-dropdown .rc-virtual-list-holder {
 }
 
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:hover,
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:is(.ant-select-focused, .ant-select-open) {
   border-color: #67bd6d !important;
@@ -6126,23 +5815,15 @@ html[data-color-mode='light'] body .script-workspace-main :where(
 }
 
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:hover .ant-select-selector,
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:hover .ant-select-content,
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:is(.ant-select-focused, .ant-select-open) .ant-select-selector,
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:is(.ant-select-focused, .ant-select-open) .ant-select-content {
   background: #f7f9fa !important;
@@ -6151,8 +5832,6 @@ html[data-color-mode='light'] body .script-workspace-main :where(
 }
 
 html[data-color-mode='light'] body .script-workspace-main :where(
-  .script-config-fields,
-  .template-config-grid,
   .original-config-grid
 ) .ant-select:hover :where(
   .ant-select-selection-item,
@@ -6163,9 +5842,7 @@ html[data-color-mode='light'] body .script-workspace-main :where(
   color: #1f262a !important;
   -webkit-text-fill-color: #1f262a !important;
 }
-html[data-color-mode='light'] body .script-workspace-main .original-config-grid .ant-select .ant-select-selector .ant-select-selection-item,
-html[data-color-mode='light'] body .script-workspace-main .template-config-grid .ant-select .ant-select-selector .ant-select-selection-item,
-html[data-color-mode='light'] body .script-workspace-main .script-config-fields .ant-select .ant-select-selector .ant-select-selection-item {
+html[data-color-mode='light'] body .script-workspace-main .original-config-grid .ant-select .ant-select-selector .ant-select-selection-item {
   color: #1f262a !important;
   -webkit-text-fill-color: #1f262a !important;
 }

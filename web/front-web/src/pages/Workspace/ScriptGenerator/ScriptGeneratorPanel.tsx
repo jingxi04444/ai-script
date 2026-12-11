@@ -508,6 +508,7 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
   const [templateSearch, setTemplateSearch] = useState('');
   const [templatePage, setTemplatePage] = useState(1);
   const [prompt, setPrompt] = useState('');
+  const [customRequirements, setCustomRequirements] = useState({ viral: '', template: '' });
   const [selectedOriginalCategory, setSelectedOriginalCategory] = useState<string>(fallbackOriginalScenarioCategories[0].id);
   const [selectedOriginalScenario, setSelectedOriginalScenario] = useState<string>(fallbackOriginalScenarioCategories[0].children[0].id);
   const [referenceUrl, setReferenceUrl] = useState('');
@@ -1806,7 +1807,7 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
   };
 
   const buildGenerationPayload = (
-    type: ScriptType,
+    type: 'viral' | 'template' | 'original',
     currentProjectId: string,
     briefId: string | undefined,
     resolvedStructureText: string,
@@ -1825,17 +1826,19 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
     duration: scriptDuration,
     format: scriptFormat,
     formatRequirement: selectedScriptFormat?.formatRequirement,
-    productFrame: productFrame?.url || productFrame?.fileName,
-    productFrameAssetId: productFrame?.assetId,
-    productImage: productFrame?.url,
-    productFrameFileName: productFrame?.fileName,
-    productFrameContent: productFrame?.extractedText,
+    ...(type === 'original' && {
+      productFrame: productFrame?.url || productFrame?.fileName,
+      productFrameAssetId: productFrame?.assetId,
+      productImage: productFrame?.url,
+      productFrameFileName: productFrame?.fileName,
+      productFrameContent: productFrame?.extractedText,
+    }),
     referenceCopy: type === 'viral' ? analysisText.trim() : undefined,
     structureAnalysis: type === 'viral' ? resolvedStructureText : undefined,
-    prompt,
+    prompt: type === 'original' ? prompt : customRequirements[type].trim(),
   });
 
-  const generateScript = async (type: ScriptType) => {
+  const generateScript = async (type: 'viral' | 'template' | 'original') => {
     if (!Number.isFinite(operationCosts.scriptGenerate)) return message.warning('水滴费用尚未加载，请刷新页面重试');
     if (generationLockedRef.current) return;
     generationLockedRef.current = true;
@@ -2001,6 +2004,26 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
       onChange={setSelectedBriefId}
       notFoundContent={briefsLoading ? <LoadingOutlined spin /> : '当前项目暂无 Brief，请先在产品卖点步骤新增'}
     />
+  );
+
+  const renderGenerationConfig = (mode: 'viral' | 'template') => (
+    <div className="generation-config-grid">
+      <label><span>脚本格式</span><Select value={scriptFormat} onChange={setScriptFormat} options={formatOptions} /></label>
+      <label><span>脚本时长</span><Select value={scriptDuration} onChange={setScriptDuration} options={durationOptions} /></label>
+      <label><span>产品选择</span>{renderBriefSelect()}</label>
+      <label className="generation-requirements">
+        <span>自定义要求 <small>选填</small></span>
+        <textarea
+          rows={2}
+          value={customRequirements[mode]}
+          onChange={(event) => {
+            const value = event.target.value;
+            setCustomRequirements((current) => ({ ...current, [mode]: value }));
+          }}
+          placeholder="例如：主打刚入职的年轻上班族，从通勤场景切入，口吻自然。"
+        />
+      </label>
+    </div>
   );
 
   const applyOriginalCategory = (categoryId: string) => {
@@ -2246,17 +2269,8 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
             </div>
           )}
 
-          <section className="script-config-panel">
-            <header>
-              <h3>脚本配置</h3>
-              <p>设置脚本输出格式、时长、产品及素材等信息，生成更贴合需求的脚本。</p>
-            </header>
-            <div className="script-config-fields">
-              <label><span>脚本格式</span><Select value={scriptFormat} onChange={setScriptFormat} options={formatOptions} /></label>
-              <label><span>脚本时长</span><Select value={scriptDuration} onChange={setScriptDuration} options={durationOptions} /></label>
-              <label><span>产品选择</span>{renderBriefSelect()}</label>
-              {renderProductFrameUpload('product-frame-upload', '产品画面（非必填）', true)}
-            </div>
+          <section className="script-config-panel" aria-label="脚本配置">
+            {renderGenerationConfig('viral')}
           </section>
 
           <button className="generate-script-button" onClick={() => generateScript('viral')} disabled={generatingType === 'viral' || batchGenerating || !Number.isFinite(operationCosts.scriptGenerate)}>
@@ -2377,13 +2391,8 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
             <span>{currentTemplate.name}</span>
           </section>
 
-          <section className="template-config-panel">
-            <div className="template-config-grid">
-              <label><span>脚本格式</span><Select value={scriptFormat} onChange={setScriptFormat} options={formatOptions} /></label>
-              <label><span>脚本时长</span><Select value={scriptDuration} onChange={setScriptDuration} options={durationOptions} /></label>
-              <label><span>产品选择</span>{renderBriefSelect()}</label>
-              {renderProductFrameUpload('template-upload-field', '产品画面', true)}
-            </div>
+          <section className="template-config-panel" aria-label="脚本配置">
+            {renderGenerationConfig('template')}
           </section>
 
           <section className="template-generate-panel">

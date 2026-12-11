@@ -108,7 +108,7 @@ const TemplateBatchGenerationModal = ({
       <section className="batch-generation-context" aria-label="当前批量生成产品 Brief">
         <span>当前产品 Brief</span>
         <strong>{currentBriefLabel || '尚未选择 Brief'}</strong>
-        <small>以下模板将共用当前脚本格式、时长和产品画面配置。</small>
+        <small>以下模板将共用当前脚本格式、时长和自定义要求。</small>
       </section>
 
       <section className="batch-generation-toolbar" aria-label="模板筛选与批量选择">
