@@ -505,6 +505,7 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
   const [templateSearch, setTemplateSearch] = useState('');
   const [templatePage, setTemplatePage] = useState(1);
   const [prompt, setPrompt] = useState('');
+  const [customRequirements, setCustomRequirements] = useState('');
   const [selectedOriginalCategory, setSelectedOriginalCategory] = useState<string>(fallbackOriginalScenarioCategories[0].id);
   const [selectedOriginalScenario, setSelectedOriginalScenario] = useState<string>(fallbackOriginalScenarioCategories[0].children[0].id);
   const [referenceUrl, setReferenceUrl] = useState(() => searchParams.get('sourceUrl') || '');
@@ -1122,6 +1123,18 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
       </div>
     );
   };
+
+  const customRequirementsField = (
+    <label className="script-custom-requirements">
+      <span>自定义要求 <small>选填</small></span>
+      <textarea
+        rows={2}
+        value={customRequirements}
+        onChange={(event) => setCustomRequirements(event.target.value)}
+        placeholder="例如：面向年轻上班族；全片只拍手部特写，不露脸；或只安排一位模特出镜。"
+      />
+    </label>
+  );
 
   const renderProductFrameUpload = (className: string, label: string, allowTable = true) => (
     <div className={`${className} product-frame-field`}>
@@ -1783,14 +1796,16 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
     duration: scriptDuration,
     format: scriptFormat,
     formatRequirement: selectedScriptFormat?.formatRequirement,
-    productFrame: productFrame?.url || productFrame?.fileName,
-    productFrameAssetId: productFrame?.assetId,
-    productImage: productFrame?.url,
-    productFrameFileName: productFrame?.fileName,
-    productFrameContent: productFrame?.extractedText,
+    ...(type === 'original' && productFrame ? {
+      productFrame: productFrame.url || productFrame.fileName,
+      productFrameAssetId: productFrame.assetId,
+      productImage: productFrame.url,
+      productFrameFileName: productFrame.fileName,
+      productFrameContent: productFrame.extractedText,
+    } : {}),
     referenceCopy: type === 'viral' ? analysisText.trim() : undefined,
     structureAnalysis: type === 'viral' ? resolvedStructureText : undefined,
-    prompt,
+    prompt: type === 'original' ? prompt : customRequirements.trim() || undefined,
   });
 
   const generateScript = async (type: ScriptType) => {
@@ -2213,14 +2228,14 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
           <section className="script-config-panel">
             <header>
               <h3>脚本配置</h3>
-              <p>设置脚本输出格式、时长、产品及素材等信息，生成更贴合需求的脚本。</p>
+              <p>产品画面可在脚本生成后，于「分镜脚本及润色」中上传。</p>
             </header>
             <div className="script-config-fields">
               <label><span>脚本格式</span><Select value={scriptFormat} onChange={setScriptFormat} options={formatOptions} /></label>
               <label><span>脚本时长</span><Select value={scriptDuration} onChange={setScriptDuration} options={durationOptions} /></label>
               <label><span>产品选择</span>{renderBriefSelect()}</label>
-              {renderProductFrameUpload('product-frame-upload', '产品画面（非必填）', true)}
             </div>
+            {customRequirementsField}
           </section>
 
           <button className="generate-script-button" onClick={() => generateScript('viral')} disabled={generatingType === 'viral' || batchGenerating || !Number.isFinite(operationCosts.scriptGenerate)}>
@@ -2346,8 +2361,8 @@ const ScriptGeneratorPanel = ({ projectId, ensureProjectId, operationCosts, dial
               <label><span>脚本格式</span><Select value={scriptFormat} onChange={setScriptFormat} options={formatOptions} /></label>
               <label><span>脚本时长</span><Select value={scriptDuration} onChange={setScriptDuration} options={durationOptions} /></label>
               <label><span>产品选择</span>{renderBriefSelect()}</label>
-              {renderProductFrameUpload('template-upload-field', '产品画面', true)}
             </div>
+            {customRequirementsField}
           </section>
 
           <section className="template-generate-panel">

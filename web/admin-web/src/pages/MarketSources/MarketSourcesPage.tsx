@@ -74,8 +74,8 @@ const credentialGuides: Record<MarketSourceConfig['platform'], CredentialGuide> 
     siteName: '小红书',
     loginUrl: 'https://www.xiaohongshu.com/',
     requestPattern: '/api/sns/web/',
-    cookieKey: 'web_session',
-    keyExplanation: '完整 Cookie 必须包含服务端签发的 web_session；该值无法手写或伪造。',
+    cookieKey: 'a1 + web_session',
+    keyExplanation: '完整 Cookie 必须同时包含 a1 和服务端签发的 web_session；web_session 无法手写或伪造。',
     expiryTip: '重新登录并重复以上步骤，替换完整 Cookie；不要只更新 a1、web_id 等局部字段。',
     steps: [
       {
@@ -371,7 +371,7 @@ const MarketSourcesPage = () => {
                 </button>
               </div>
               <small>
-                {editing.platform === 'douyin' ? '完整 Cookie 通常需包含 UIFID。' : '完整 Cookie 必须包含 web_session。'}
+                {editing.platform === 'douyin' ? '完整 Cookie 通常需包含 UIFID。' : '完整 Cookie 必须同时包含 a1 和 web_session。'}
                 Cookie 只发送给 Python Skill 的内部采集进程，不写入任务参数和日志。
               </small>
             </label>

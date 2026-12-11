@@ -22,11 +22,11 @@ const nodeGroups: Array<{ label: string; items: CanvasMenuItem[] }> = [
   {
     label: '添加节点',
     items: [
+      { label: '脚本', kind: 'scriptGenerator', icon: <CanvasIcon name="FileTextOutlined" /> },
       { label: '文本', kind: 'text', icon: <CanvasIcon name="BgColorsOutlined" /> },
       { label: '图片生成', kind: 'image', icon: <CanvasIcon name="PictureOutlined" /> },
       { label: '视频', kind: 'video', icon: <CanvasIcon name="VideoCameraOutlined" /> },
-      { label: '音乐', kind: 'music', icon: <CanvasIcon name="SoundOutlined" /> },
-      { label: '配音', kind: 'voice', icon: <CanvasIcon name="AudioOutlined" /> },
+      { label: '音频', kind: 'audio', icon: <CanvasIcon name="SoundOutlined" /> },
     ],
   },
   {
@@ -48,7 +48,7 @@ const nodeGroups: Array<{ label: string; items: CanvasMenuItem[] }> = [
     items: [
       { label: '产品素材', kind: 'product', icon: <CanvasIcon name="ProductOutlined" /> },
       { label: '场景设定', kind: 'scene', icon: <CanvasIcon name="AppstoreOutlined" /> },
-      { label: '营销脚本', kind: 'storyboard', icon: <CanvasIcon name="FileTextOutlined" /> },
+      { label: '分镜脚本', kind: 'storyboard', icon: <CanvasIcon name="FileTextOutlined" /> },
       { label: '图片素材 / 历史', kind: 'result', icon: <CanvasIcon name="FileImageOutlined" /> },
     ],
   },

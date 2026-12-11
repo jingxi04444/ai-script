@@ -40,18 +40,20 @@ if [[ -f "${PID_FILE}" ]]; then
   rm -f "${PID_FILE}"
 fi
 
-PYTHON_BIN="${WORKFLOW_PYTHON_BIN:-python3}"
-if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
-  echo "未找到 Python：${PYTHON_BIN}" >&2
-  exit 1
-fi
-
-if ! "${PYTHON_BIN}" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
-  echo "Workflow Runner 需要 Python 3.11 或更高版本" >&2
-  exit 1
-fi
-
-if [[ ! -x "${VENV_DIR}/bin/python" ]]; then
+# 已有虚拟环境时优先用它，避免系统 python3 版本过低导致启动失败
+if [[ -x "${VENV_DIR}/bin/python" ]]; then
+  PYTHON_BIN="${VENV_DIR}/bin/python"
+else
+  PYTHON_BIN="${WORKFLOW_PYTHON_BIN:-python3}"
+  if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
+    echo "未找到 Python：${PYTHON_BIN}" >&2
+    exit 1
+  fi
+  if ! "${PYTHON_BIN}" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)'; then
+    echo "Workflow Runner 需要 Python 3.11 或更高版本（当前 ${PYTHON_BIN}：$("${PYTHON_BIN}" -V 2>&1)）。" >&2
+    echo "可指定解释器重试：WORKFLOW_PYTHON_BIN=/opt/homebrew/bin/python3.11 ./start.sh" >&2
+    exit 1
+  fi
   echo "正在创建虚拟环境：${VENV_DIR}"
   "${PYTHON_BIN}" -m venv "${VENV_DIR}"
 fi

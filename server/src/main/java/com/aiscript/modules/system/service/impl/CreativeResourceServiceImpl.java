@@ -3,6 +3,8 @@ package com.aiscript.modules.system.service.impl;
 import com.aiscript.common.api.PageResult;
 import com.aiscript.common.api.ResultCode;
 import com.aiscript.common.exception.BusinessException;
+import com.aiscript.framework.storage.StorageClient;
+import com.aiscript.modules.asset.vo.FileUploadVO;
 import com.aiscript.modules.system.dto.CreativeResourceMediaDTO;
 import com.aiscript.modules.system.dto.CreativeResourceQueryDTO;
 import com.aiscript.modules.system.dto.CreativeResourceSaveDTO;
@@ -16,26 +18,39 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.io.BufferedInputStream;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
+import java.net.URLConnection;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 public class CreativeResourceServiceImpl implements CreativeResourceService {
-    private static final Set<String> TYPES = Set.of("character", "style", "effect");
+    private static final Set<String> TYPES = Set.of("character", "style", "effect", "outfit");
+    private static final Set<String> OUTFIT_CATEGORIES = Set.of("儿童男", "儿童女", "男成人", "女成人");
     private static final Set<String> STATUSES = Set.of("draft", "published");
     private final SysCreativeResourceMapper mapper;
     private final ObjectMapper json;
+    private final StorageClient storageClient;
 
-    public CreativeResourceServiceImpl(SysCreativeResourceMapper mapper, ObjectMapper json) { this.mapper = mapper; this.json = json; }
+    public CreativeResourceServiceImpl(SysCreativeResourceMapper mapper, ObjectMapper json, StorageClient storageClient) {
+        this.mapper = mapper;
+        this.json = json;
+        this.storageClient = storageClient;
+    }
 
     @Override
     public PageResult<CreativeResourceVO> publishedPage(CreativeResourceQueryDTO query) { return page(query, true); }
@@ -93,11 +108,14 @@ public class CreativeResourceServiceImpl implements CreativeResourceService {
         resource.setType(type);
         resource.setStatus(status);
         resource.setName(text(dto.name, "名称", 120, true));
-        resource.setCategory(text(dto.category, "分类", 80, true));
+        String category = text(dto.category, "分类", 80, true);
+        boolean outfit = "outfit".equals(type);
+        if (outfit && !OUTFIT_CATEGORIES.contains(category)) throw invalid("请选择有效的服装分类");
+        resource.setCategory(category);
         resource.setDescription(text(dto.description, "描述", 2000, false));
         resource.setCoverUrl(url(dto.coverUrl, "封面地址", published));
         resource.setPreviewVideoUrl(url(dto.previewVideoUrl, "预览视频地址", false));
-        resource.setPrompt(text(dto.prompt, "提示词", 12000, published));
+        resource.setPrompt(text(dto.prompt, "提示词", 12000, published && !outfit));
         resource.setNegativePrompt(text(dto.negativePrompt, "负向提示词", 4000, false));
         resource.setLicenseNote(text(dto.licenseNote, "授权说明", 2000, published));
         resource.setAuthor(text(dto.author, "作者", 120, false));
@@ -138,6 +156,39 @@ public class CreativeResourceServiceImpl implements CreativeResourceService {
             throw new BusinessException(ResultCode.CONFLICT, "资源编码已使用，请更换编码");
         }
         return toVO(resource);
+    }
+
+    @Override
+    public FileUploadVO uploadOutfitImage(MultipartFile file) throws IOException {
+        requireAdmin();
+        if (file.isEmpty() || file.getSize() > 10L * 1024 * 1024) throw invalid("请选择 10 MB 以内的服装图片");
+        try (var input = new BufferedInputStream(file.getInputStream())) {
+            input.mark(32);
+            byte[] header = input.readNBytes(16);
+            input.reset();
+            String mime = URLConnection.guessContentTypeFromStream(new ByteArrayInputStream(header));
+            if (header.length >= 12) {
+                String signature = new String(header, StandardCharsets.ISO_8859_1);
+                if (signature.startsWith("RIFF") && signature.startsWith("WEBP", 8)) mime = "image/webp";
+                if (signature.startsWith("ftypavif", 4) || signature.startsWith("ftypavis", 4)) mime = "image/avif";
+            }
+            String suffix = switch (mime == null ? "" : mime) {
+                case "image/png" -> ".png";
+                case "image/jpeg" -> ".jpg";
+                case "image/webp" -> ".webp";
+                case "image/avif" -> ".avif";
+                default -> throw invalid("请选择 PNG、JPG、WebP 或 AVIF 图片");
+            };
+            String key = storageClient.putObject("creative-resources/outfits/" + LocalDate.now() + "/" + UUID.randomUUID() + suffix,
+                input, file.getSize(), mime);
+            var result = new FileUploadVO();
+            result.setObjectKey(key);
+            result.setUrl(storageClient.presignedUrl(key));
+            result.setFileName(file.getOriginalFilename());
+            result.setContentType(mime);
+            result.setSize(file.getSize());
+            return result;
+        }
     }
 
     @Override

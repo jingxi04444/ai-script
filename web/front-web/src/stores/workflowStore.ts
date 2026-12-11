@@ -2,7 +2,9 @@ import { create } from 'zustand';
 import type { CreativeResource, CreativeResourceType } from '../types/creativeResource';
 import { isCreativeResourceType } from '../types/creativeResource';
 import { characterResourceImages, creativeResourceNodeData, withoutDeletedNodeReferences } from '../utils/workflowCreativeResource';
+import { referenceSelectionPatch, type FrameRole } from '../utils/workflowReferences';
 import { arrangeWorkflowNodes } from '../utils/workflowLayout';
+import { selectRelevantAssetsForShot } from '../utils/workflowAssetReferences';
 import {
   addEdge,
   applyEdgeChanges,
@@ -14,12 +16,15 @@ import {
 } from '@xyflow/react';
 import {
   createWorkflowNodeData,
+  normalizeLegacyAudioNode,
   type WorkflowDocument,
   type WorkflowEdge,
   type WorkflowMode,
   type WorkflowNode,
   type WorkflowNodeData,
   type WorkflowNodeKind,
+  type WorkflowSelectedAsset,
+  type WorkflowScriptShot,
 } from '../types/workflow';
 
 interface WorkflowSnapshot {
@@ -41,15 +46,24 @@ interface WorkflowState {
   closeCreativeLibrary: () => void;
   openDirector: (nodeId: string) => void;
   closeDirector: () => void;
-  load: (projectId: string | null, mode: WorkflowMode) => void;
+  /** Each canvas owns an independent local draft and backend graph. */
+  load: (projectKey: string | null, mode: WorkflowMode) => void;
   persist: () => void;
+  markSynced: () => void;
+  getLocalDraft: (projectKey: string) => WorkflowDocument | null;
   checkpoint: () => void;
   arrangeNodes: () => number;
   onNodesChange: (changes: NodeChange<WorkflowNode>[]) => void;
   onEdgesChange: (changes: EdgeChange<WorkflowEdge>[]) => void;
   connect: (connection: Connection) => void;
   addNode: (kind: WorkflowNodeKind, position?: XYPosition) => string;
+  createShotBatch: (sourceNodeId: string, kind: 'storyboard' | 'video') => string[];
+  syncShotBatchPrompts: (
+    sourceNodeId: string,
+    prompts: Record<string, { imagePrompt?: string; videoPrompt?: string }>,
+  ) => void;
   applyCreativeResource: (resource: CreativeResource, options?: { nodeId?: string; targetNodeId?: string; position?: XYPosition }) => string;
+  removeReferenceConnection: (targetNodeId: string, sourceNodeId: string, role?: FrameRole) => void;
   deleteSelection: () => void;
   duplicateSelection: () => void;
   selectAll: () => void;
@@ -76,6 +90,26 @@ const cloneSnapshot = (nodes: WorkflowNode[], edges: WorkflowEdge[]): WorkflowSn
   nodes: nodes.map((node) => ({ ...node, data: { ...node.data }, position: { ...node.position } })),
   edges: edges.map((edge) => ({ ...edge })),
 });
+
+const referencesForPrompt = (
+  prompt: string,
+  selectedAssets: WorkflowSelectedAsset[],
+  assetRefs: Record<string, string>,
+) => {
+  const selectedByName = new Map(selectedAssets.map((asset) => [asset.name, asset]));
+  return Object.entries(assetRefs)
+    .filter(([name, url]) => Boolean(url) && prompt.includes(`@${name}`))
+    .map(([name, url]) => ({
+      name,
+      url,
+      type: selectedByName.get(name)?.type || 'prop',
+    }));
+};
+
+const durationFromShot = (shot: WorkflowScriptShot) => {
+  const seconds = Number(String(shot.duration || '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(seconds) && seconds > 0 ? seconds : undefined;
+};
 
 const makeNode = (kind: WorkflowNodeKind, position: XYPosition, id?: string): WorkflowNode => ({
   id: id || `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -145,7 +179,7 @@ const createVideoProductionGraph = (): WorkflowSnapshot => {
       outputUrl: DEMO_VIDEO,
       prompt: DEMO_VIDEO_PROMPT,
     }),
-    withTitle(makeNode('voice', { x: 760, y: 450 }, 'production-voice'), '配音生成'),
+    withTitle(makeNode('audio', { x: 760, y: 450 }, 'production-voice'), '旁白配音'),
     withTitle(makeNode('editor', { x: 1110, y: 280 }, 'production-editor'), 'AI 剪辑组装'),
     withTitle(makeNode('export', { x: 1440, y: 280 }, 'production-export'), '成片输出'),
   ];
@@ -197,8 +231,8 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
   },
   closeDirector: () => set({ activeDirectorNodeId: null }),
 
-  load: (projectId, mode) => {
-    const projectKey = projectId || 'draft';
+  load: (canvasKey, mode) => {
+    const projectKey = canvasKey || 'draft';
     const current = get();
     if (current.projectKey === projectKey) {
       set({ mode });
@@ -208,7 +242,7 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     set({
       projectKey,
       mode,
-      nodes: hydrateDemoMedia(saved?.nodes || []),
+      nodes: hydrateDemoMedia((saved?.nodes || []).map(normalizeLegacyAudioNode)),
       edges: saved?.edges || [],
       past: [],
       future: [],
@@ -227,9 +261,26 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       nodes: nodes.map((node) => ({ ...node, selected: false })),
       edges: edges.map((edge) => ({ ...edge, selected: false })),
       updatedAt: new Date().toISOString(),
+      dirty: true,
     };
     localStorage.setItem(storageKey(projectKey), JSON.stringify(document));
   },
+
+  markSynced: () => {
+    const { projectKey, nodes, edges } = get();
+    if (!projectKey) return;
+    const document: WorkflowDocument = {
+      version: 3,
+      projectId: projectKey,
+      nodes: nodes.map((node) => ({ ...node, selected: false })),
+      edges: edges.map((edge) => ({ ...edge, selected: false })),
+      updatedAt: new Date().toISOString(),
+      dirty: false,
+    };
+    localStorage.setItem(storageKey(projectKey), JSON.stringify(document));
+  },
+
+  getLocalDraft: (projectKey) => safeReadDocument(projectKey),
 
   checkpoint: () => {
     const { nodes, edges, past } = get();
@@ -286,6 +337,189 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
     }));
     return node.id;
   },
+
+  createShotBatch: (sourceNodeId, kind) => {
+    const state = get();
+    const source = state.nodes.find((node) => node.id === sourceNodeId);
+    if (!source || source.data.kind !== 'scriptGenerator') return [];
+    const rawShots = Array.isArray(source.data.scriptShots)
+      ? source.data.scriptShots as WorkflowScriptShot[]
+      : [];
+    const prompts = source.data.shotPrompts && typeof source.data.shotPrompts === 'object'
+      ? source.data.shotPrompts as Record<string, { imagePrompt?: string; videoPrompt?: string }>
+      : {};
+    const assetRefs = source.data.assetRefs && typeof source.data.assetRefs === 'object'
+      ? source.data.assetRefs as Record<string, string>
+      : {};
+    const selectedAssets = Array.isArray(source.data.selectedAssets)
+      ? source.data.selectedAssets as WorkflowSelectedAsset[]
+      : [];
+    const shots = rawShots.length
+      ? rawShots
+      : Object.keys(prompts).map(Number).filter(Number.isFinite).sort((a, b) => a - b)
+        .map((number) => ({ number, scene: '' } as WorkflowScriptShot));
+    if (!shots.length) return [];
+
+    state.checkpoint();
+    const stale = state.nodes.filter((node) => (
+      node.data.batchGroupSourceId === sourceNodeId
+      && node.data.batchGroupKind === kind
+    ));
+    const staleIds = new Set(stale.map((node) => node.id));
+    const storyboardNodes = state.nodes.filter((node) => !staleIds.has(node.id)).filter((node) => (
+      node.data.batchGroupSourceId === sourceNodeId
+      && node.data.batchGroupKind === 'storyboard'
+    ));
+    const nodeHeight = (node: WorkflowNode) => node.measured?.height || (node.data.kind === 'video' ? 220 : 170);
+    const columns = Math.min(5, Math.max(1, shots.length));
+    const columnWidth = kind === 'storyboard' ? 360 : 300;
+    const rowHeight = kind === 'storyboard' ? 210 : 250;
+    const storyboardBottom = storyboardNodes.length
+      ? Math.max(...storyboardNodes.map((node) => node.position.y + nodeHeight(node)))
+      : null;
+    const groupId = `shot-group-${kind}-${sourceNodeId}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const origin = {
+      x: source.position.x + 460,
+      y: kind === 'video'
+        ? storyboardBottom === null ? source.position.y + 320 : storyboardBottom + 170
+        : source.position.y + 80,
+    };
+    const storyboardByShot = new Map(storyboardNodes.map((node) => [String(node.data.shotNumber), node]));
+    const groupedIds = new Set<string>();
+    const created = shots.map((shot, index) => {
+      const number = Number(shot.number) || index + 1;
+      const shotDuration = durationFromShot(shot);
+      const targetId = `${kind}-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`;
+      const nodeKind: WorkflowNodeKind = kind === 'storyboard' ? 'image' : 'video';
+      const node = makeNode(nodeKind, {
+        x: origin.x + (index % columns) * columnWidth,
+        y: origin.y + Math.floor(index / columns) * rowHeight,
+      }, targetId);
+      const relevantSelectedAssets = selectRelevantAssetsForShot(selectedAssets, shot);
+      const prompt = prompts[String(number)]?.[kind === 'storyboard' ? 'imagePrompt' : 'videoPrompt']
+        || shot.shotPrompt
+        || [shot.scene, shot.type ? `景别：${shot.type}` : '', shot.camera ? `运镜：${shot.camera}` : '']
+          .filter(Boolean).join('。');
+      const matchedReferences = referencesForPrompt(prompt, selectedAssets, assetRefs);
+      const selectedReferences = matchedReferences.length
+        ? matchedReferences
+        : relevantSelectedAssets
+          .filter((asset): asset is WorkflowSelectedAsset & { previewUrl: string } => Boolean(asset.previewUrl))
+          .map((asset) => ({ name: asset.name, url: asset.previewUrl }));
+      const referenceUrls = selectedReferences.map((asset) => asset.url);
+      const referenceLabels = selectedReferences.map((asset) => asset.name);
+      groupedIds.add(targetId);
+      return {
+        ...node,
+        selected: false,
+        data: {
+          ...node.data,
+          title: kind === 'storyboard' ? `分镜图片 ${number}` : `视频 ${number}`,
+          prompt,
+          shotNumber: number,
+          batchGroupId: groupId,
+          batchGroupKind: kind,
+          batchGroupSize: shots.length,
+          batchGroupSourceId: sourceNodeId,
+          ...(kind === 'video' && shotDuration ? {
+            durationSeconds: shotDuration,
+            targetDurationSeconds: shotDuration,
+          } : {}),
+          ...(referenceUrls.length ? {
+            referenceUrls,
+            referenceLabels,
+          } : {}),
+        },
+      } as WorkflowNode;
+    });
+    const newEdges: WorkflowEdge[] = created.flatMap((node, index) => {
+      const shotNumber = shots[index].number;
+      const upstream = kind === 'video' ? storyboardByShot.get(String(shotNumber)) : null;
+      return [{
+        id: `shot-batch-${groupId}-${index}`,
+        source: upstream?.id || sourceNodeId,
+        target: node.id,
+        sourceHandle: 'right',
+        targetHandle: 'left',
+        type: 'smoothstep',
+        animated: true,
+      }];
+    });
+    set((current) => ({
+      nodes: [
+        ...current.nodes
+          .filter((node) => !staleIds.has(node.id))
+          .map((node) => ({ ...node, selected: node.id === sourceNodeId })),
+        ...created,
+      ],
+      edges: [
+        ...current.edges
+          .filter((edge) => !staleIds.has(edge.source) && !staleIds.has(edge.target))
+          .map((edge) => ({ ...edge, selected: false })),
+        ...newEdges,
+      ],
+    }));
+    return [...groupedIds];
+  },
+
+  syncShotBatchPrompts: (sourceNodeId, prompts) => set((state) => {
+    const source = state.nodes.find((node) => node.id === sourceNodeId);
+    if (!source) return state;
+    const assetRefs = source.data.assetRefs && typeof source.data.assetRefs === 'object'
+      ? source.data.assetRefs as Record<string, string>
+      : {};
+    const selectedAssets = Array.isArray(source.data.selectedAssets)
+      ? source.data.selectedAssets as WorkflowSelectedAsset[]
+      : [];
+    const sourceShots = Array.isArray(source.data.scriptShots)
+      ? source.data.scriptShots as WorkflowScriptShot[]
+      : [];
+    let changed = false;
+    const nodes = state.nodes.map((node) => {
+      if (node.data.batchGroupSourceId !== sourceNodeId) return node;
+      const number = String(node.data.shotNumber || '');
+      const isStoryboard = node.data.batchGroupKind === 'storyboard';
+      const prompt = prompts[number]?.[isStoryboard ? 'imagePrompt' : 'videoPrompt'];
+      if (!prompt) return node;
+      const references = referencesForPrompt(prompt, selectedAssets, assetRefs);
+      const shot = sourceShots.find((item) => String(item.number) === number);
+      const targetDurationSeconds = shot ? durationFromShot(shot) : undefined;
+      const referenceUrls = references.map((asset) => asset.url);
+      const referenceLabels = references.map((asset) => asset.name);
+      const kind: WorkflowNodeKind = isStoryboard ? 'image' : 'video';
+      if (
+        node.data.prompt === prompt
+        && node.data.kind === kind
+        && node.data.assetUrl === undefined
+        && JSON.stringify(node.data.referenceUrls || []) === JSON.stringify(referenceUrls)
+        && JSON.stringify(node.data.referenceLabels || []) === JSON.stringify(referenceLabels)
+        && (!targetDurationSeconds || (
+          Number(node.data.durationSeconds || 0) === targetDurationSeconds
+          && Number(node.data.targetDurationSeconds || 0) === targetDurationSeconds
+        ))
+      ) {
+        return node;
+      }
+      changed = true;
+      return {
+        ...node,
+        data: {
+          ...node.data,
+          kind,
+          title: isStoryboard ? `分镜图片 ${number}` : node.data.title,
+          prompt,
+          referenceUrls,
+          referenceLabels,
+          assetUrl: undefined,
+          ...(targetDurationSeconds ? {
+            durationSeconds: targetDurationSeconds,
+            targetDurationSeconds,
+          } : {}),
+        },
+      };
+    });
+    return changed ? { nodes } : state;
+  }),
 
   applyCreativeResource: (resource, options = {}) => {
     if (resource.status !== 'published') throw new Error('只能引用已发布的资源');
@@ -370,6 +604,47 @@ export const useWorkflowStore = create<WorkflowState>((set, get) => ({
       edges: current.edges.filter((edge) => !edge.selected && !selectedNodeIds.has(edge.source) && !selectedNodeIds.has(edge.target)),
       activeDirectorNodeId: current.activeDirectorNodeId && selectedNodeIds.has(current.activeDirectorNodeId) ? null : current.activeDirectorNodeId,
       pendingRunNodeId: current.pendingRunNodeId && selectedNodeIds.has(current.pendingRunNodeId) ? null : current.pendingRunNodeId,
+    }));
+  },
+
+  removeReferenceConnection: (targetNodeId, sourceNodeId, role) => {
+    const state = get();
+    const target = state.nodes.find(node => node.id === targetNodeId);
+    const source = state.nodes.find(node => node.id === sourceNodeId);
+    if (!target || !source) return;
+    const references = target.data.referenceNodeIds || [];
+    const marks = target.data.referenceMarks || [];
+    const titleFor = (id: string) => {
+      const index = references.indexOf(id);
+      return target.data.referenceLabels?.[index] || state.nodes.find(node => node.id === id)?.data.title || '画布资源';
+    };
+    const removingRole = role === 'firstFrame'
+      ? target.data.firstFrameNodeId === sourceNodeId
+      : role === 'lastFrame'
+        ? target.data.lastFrameNodeId === sourceNodeId
+        : false;
+    const referencesSource = references.includes(sourceNodeId);
+    if (!referencesSource && !removingRole) return;
+
+    const patch = referenceSelectionPatch(
+      target.data,
+      role ? [] : references.filter(id => id !== sourceNodeId),
+      titleFor,
+      role,
+    );
+    const nextData = { ...target.data, ...patch };
+    const stillUsed = (nextData.referenceNodeIds || []).includes(sourceNodeId)
+      || nextData.firstFrameNodeId === sourceNodeId
+      || nextData.lastFrameNodeId === sourceNodeId;
+    if (!stillUsed) nextData.referenceMarks = marks.filter(mark => mark.nodeId !== sourceNodeId);
+
+    state.checkpoint();
+    set(current => ({
+      nodes: current.nodes.map(node => node.id === targetNodeId ? { ...node, data: nextData } : node),
+      edges: stillUsed ? current.edges : current.edges.filter(edge => !(
+        (edge.source === sourceNodeId && edge.target === targetNodeId)
+        || (edge.source === targetNodeId && edge.target === sourceNodeId)
+      )),
     }));
   },
 

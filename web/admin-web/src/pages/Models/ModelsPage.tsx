@@ -54,6 +54,127 @@ const readThinkingSettings = (configJson?: string) => {
   }
 };
 
+/** 各 Provider 客户端统一读取 config_json.model，这里把它拉出来做可视化编辑 */
+const readConfigModel = (configJson?: string) => {
+  try {
+    const value = parseProviderConfig(configJson).model;
+    if (value === undefined || value === null) return '';
+    return typeof value === 'string' ? value : String(value);
+  } catch {
+    return '';
+  }
+};
+
+/** 新增提供商时可选的能力类型，与后端 provider_type 取值一致 */
+const PROVIDER_TYPES = [
+  { value: 'llm', label: '文本（llm）' },
+  { value: 'image', label: '图片（image）' },
+  { value: 'vision', label: '图片-兼容（vision）' },
+  { value: 'video', label: '视频（video）' },
+  { value: 'tts', label: '配音（tts）' },
+  { value: 'music', label: '音乐（music）' },
+  { value: 'asr', label: '语音识别（asr）' },
+  { value: 'editor', label: '剪辑（editor）' },
+  { value: 'video_editor', label: '剪辑-兼容（video_editor）' },
+  { value: 'video_parse', label: '视频解析（video_parse）' },
+  { value: 'pay', label: '支付（pay）' },
+];
+
+/** 字段名建议，允许自由输入 */
+const FIELD_SUGGESTIONS = [
+  'aspect_ratio', 'size', 'image_size', 'n', 'quality', 'format',
+  'duration', 'ratio', 'resolution', 'generate_audio', 'output_format',
+  'watermark', 'seed', 'negative_prompt', 'omni_reference_task_type',
+  'service_tier', 'return_last_frame', 'execution_expires_after', 'priority',
+  'sample_rate',
+];
+
+/** 图片/视频的常用参数模板，一键填入，避免每次手写 */
+const PRESET_TEMPLATES: Record<'image' | 'video', ModelParamRow[]> = {
+  image: [
+    { name: '画面比例', field: 'aspect_ratio', value: '16:9, 9:16, 1:1', asParam: true, showInCanvas: true },
+    { name: '分辨率', field: 'size', value: '1K, 2K, 4K', asParam: true, showInCanvas: true },
+    { name: '生成数量', field: 'n', value: '1, 2, 4', asParam: true, showInCanvas: true },
+  ],
+  video: [
+    { name: '画面比例', field: 'ratio', value: '9:16, 16:9, 1:1, 4:3, 3:4, 21:9, adaptive', asParam: true, showInCanvas: true },
+    { name: '单镜头时长', field: 'duration', value: '8, 4, 5, 10, 15, 30, -1', asParam: true, showInCanvas: true },
+    { name: '分辨率', field: 'resolution', value: '480p, 720p, 1080p', asParam: true, showInCanvas: true },
+    { name: '生成有声视频', field: 'generate_audio', value: 'true, false', asParam: true, showInCanvas: true },
+    { name: '输出格式', field: 'output_format', value: 'mp4, mov', asParam: true, showInCanvas: true },
+    { name: '视频水印', field: 'watermark', value: 'false, true', asParam: true, showInCanvas: true },
+    { name: '参考任务类型', field: 'omni_reference_task_type', value: 'auto, reference, edit, extend', asParam: true, showInCanvas: true },
+    { name: '服务等级', field: 'service_tier', value: 'default, flex', asParam: true, showInCanvas: true },
+    { name: '返回尾帧', field: 'return_last_frame', value: 'false, true', asParam: true, showInCanvas: true },
+    { name: '任务有效期', field: 'execution_expires_after', value: '3600, 21600, 86400', asParam: true, showInCanvas: true },
+    { name: '任务优先级', field: 'priority', value: '0, 1, 2, 3, 4, 5, 6, 7, 8, 9', asParam: true, showInCanvas: true },
+    { name: '草稿模式', field: 'draft', value: 'false, true', asParam: true, showInCanvas: true },
+  ],
+};
+
+interface ModelParamRow {
+  name: string;
+  field: string;
+  value: string;
+  asParam: boolean;
+  showInCanvas: boolean;
+}
+
+const readModelParams = (configJson?: string): ModelParamRow[] => {
+  try {
+    const raw = parseProviderConfig(configJson).model_params;
+    if (!Array.isArray(raw)) return [];
+    return raw.map((item) => {
+      const rule = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      return {
+        name: String(rule.name ?? ''),
+        field: String(rule.field ?? ''),
+        value: String(rule.value ?? ''),
+        asParam: rule.asParam === true || String(rule.asParam) === 'true',
+        // 默认在画布上展示
+        showInCanvas: rule.showInCanvas === undefined
+          ? true
+          : rule.showInCanvas === true || String(rule.showInCanvas) === 'true',
+      };
+    });
+  } catch {
+    return [];
+  }
+};
+
+const withModelParams = (configJson: string | undefined, rows: ModelParamRow[]) => {
+  let config: Record<string, unknown> = {};
+  try {
+    config = parseProviderConfig(configJson);
+  } catch {
+    config = {};
+  }
+  const cleaned = rows
+    .map((row) => ({
+      name: row.name.trim(),
+      field: row.field.trim(),
+      value: row.value.trim(),
+      asParam: row.asParam,
+      showInCanvas: row.showInCanvas,
+    }))
+    .filter((row) => row.name || row.field || row.value);
+  if (cleaned.length) config.model_params = cleaned;
+  else delete config.model_params;
+  return JSON.stringify(config, null, 2);
+};
+
+const withConfigModel = (configJson: string | undefined, model: string) => {
+  let config: Record<string, unknown> = {};
+  try {
+    config = parseProviderConfig(configJson);
+  } catch {
+    config = {};
+  }
+  if (model.trim()) config.model = model.trim();
+  else delete config.model;
+  return JSON.stringify(config, null, 2);
+};
+
 const normalizeDeepSeekEndpoint = (platform?: string, endpointUrl?: string) => {
   const normalized = endpointUrl?.trim() || '';
   if (platform?.trim().toLowerCase() === 'deepseek' && /\/chat\/completion\/?$/i.test(normalized)) {
@@ -74,6 +195,10 @@ const ModelsPage = () => {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [form, setForm] = useState<ProviderForm>(emptyForm);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [modelParamRows, setModelParamRows] = useState<ModelParamRow[]>([]);
+  const [discovered, setDiscovered] = useState<string[]>([]);
+  const [discovering, setDiscovering] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -97,13 +222,77 @@ const ModelsPage = () => {
   const openCreate = () => {
     setEditing(null);
     setForm(emptyForm);
+    setAdvancedOpen(false);
+    setDiscovered([]);
+    setModelParamRows([]);
     setEditorOpen(true);
   };
 
   const openEdit = (provider: Provider) => {
     setEditing(provider);
     setForm({ ...provider, ...readThinkingSettings(provider.configJson), apiKey: '' });
+    setAdvancedOpen(false);
+    setDiscovered([]);
+    setModelParamRows(readModelParams(provider.configJson));
     setEditorOpen(true);
+  };
+
+  /** 用接口地址 + Key 拉取厂商模型列表，选中后填入模型标识 */
+  const discoverModels = async () => {
+    if (!form.endpointUrl?.trim()) {
+      notify('请先填写接口地址');
+      return;
+    }
+    if (!editing && !form.apiKey?.trim()) {
+      notify('请先填写 API Key');
+      return;
+    }
+    setDiscovering(true);
+    try {
+      const result = await providerApi.discoverModels({
+        providerId: editing?.id,
+        endpointUrl: form.endpointUrl,
+        platform: form.platform,
+        apiKey: form.apiKey?.trim() || undefined,
+      });
+      if (!result.supported) {
+        setDiscovered([]);
+        notify(result.message || '该厂商不支持自动获取，请手动填写模型标识');
+        return;
+      }
+      setDiscovered(result.models.map((item: { modelKey: string }) => item.modelKey));
+      notify(result.message || `已获取 ${result.models.length} 个模型`);
+    } catch {
+      notify('获取模型列表失败');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
+  const applyPreset = (kind: 'image' | 'video') => {
+    const existing = new Set(modelParamRows.map((row) => row.field).filter(Boolean));
+    const additions = PRESET_TEMPLATES[kind].filter((row) => !existing.has(row.field));
+    const next = [...modelParamRows, ...additions];
+    setModelParamRows(next);
+    setForm((previous) => ({ ...previous, configJson: withModelParams(previous.configJson, next) }));
+  };
+
+  const updateModelParamRow = (index: number, patch: Partial<ModelParamRow>) => {
+    const next = modelParamRows.map((row, position) => (position === index ? { ...row, ...patch } : row));
+    setModelParamRows(next);
+    setForm((previous) => ({ ...previous, configJson: withModelParams(previous.configJson, next) }));
+  };
+
+  const addModelParamRow = () => {
+    const next = [...modelParamRows, { name: '', field: '', value: '', asParam: true, showInCanvas: true }];
+    setModelParamRows(next);
+    setForm((previous) => ({ ...previous, configJson: withModelParams(previous.configJson, next) }));
+  };
+
+  const removeModelParamRow = (index: number) => {
+    const next = modelParamRows.filter((_, position) => position !== index);
+    setModelParamRows(next);
+    setForm((previous) => ({ ...previous, configJson: withModelParams(previous.configJson, next) }));
   };
 
   const save = async () => {
@@ -156,6 +345,8 @@ const ModelsPage = () => {
   };
 
   const rows = useMemo(() => providers, [providers]);
+  // 模型参数暂时只对图片和视频开放
+  const showsModelConfig = ['image', 'vision', 'video'].includes(form.providerType || '');
 
   return (
     <div className="page-stack models-page">
@@ -209,26 +400,129 @@ const ModelsPage = () => {
       >
         <div className="field-grid">
           <label className="field"><span>名称</span><input value={form.providerName || ''} onChange={(e) => setForm({ ...form, providerName: e.target.value })} /></label>
-          <label className="field"><span>平台</span><input value={form.platform || ''} onChange={(e) => setForm({ ...form, platform: e.target.value })} placeholder="openai / qwen / deepseek" /></label>
-          <label className="field"><span>类型</span><input value={form.providerType || ''} onChange={(e) => setForm({ ...form, providerType: e.target.value })} placeholder="llm / image / video / music / tts / editor" /></label>
+          <label className="field"><span>平台</span><input value={form.platform || ''} onChange={(e) => setForm({ ...form, platform: e.target.value })} placeholder="openai / qwen / deepseek / comfyui" /></label>
+          <label className="field">
+            <span>类型</span>
+            <select value={form.providerType || ''} onChange={(e) => setForm({ ...form, providerType: e.target.value })}>
+              <option value="">请选择类型</option>
+              {PROVIDER_TYPES.map((option) => (
+                <option key={option.value} value={option.value}>{option.label}</option>
+              ))}
+            </select>
+          </label>
           <label className="field"><span>接口地址</span><input value={form.endpointUrl || ''} onChange={(e) => setForm({ ...form, endpointUrl: e.target.value })} /></label>
+          <label className="field">
+            <span>模型标识</span>
+            <div className="models-model-input">
+              <input
+                value={readConfigModel(form.configJson)}
+                onChange={(e) => setForm({ ...form, configJson: withConfigModel(form.configJson, e.target.value) })}
+                placeholder="deepseek-v4-pro / FunAudioLLM/SenseVoiceSmall / doubao-seedance-1-0-pro-250528"
+              />
+              <button className="table-btn" type="button" onClick={discoverModels} disabled={discovering}>
+                {discovering ? '获取中…' : '获取列表'}
+              </button>
+            </div>
+            {discovered.length ? (
+              <select
+                value={readConfigModel(form.configJson)}
+                onChange={(e) => setForm({ ...form, configJson: withConfigModel(form.configJson, e.target.value) })}
+              >
+                <option value="">从厂商列表选择（{discovered.length} 个）</option>
+                {discovered.map((model) => (
+                  <option key={model} value={model}>{model}</option>
+                ))}
+              </select>
+            ) : null}
+          </label>
           <label className="field"><span>API Key</span><input type="password" value={form.apiKey || ''} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} placeholder={editing?.apiKeyConfigured ? '留空则不更新现有 Key' : '请输入 Provider API Key'} /></label>
           <label className="field"><span>优先级</span><input type="number" value={form.priority ?? ''} onChange={(e) => setForm({ ...form, priority: optionalNumberFromInput(e.target.value) })} /></label>
           <label className="field"><span>状态</span><input type="number" value={form.status ?? ''} onChange={(e) => setForm({ ...form, status: optionalNumberFromInput(e.target.value) })} placeholder="1 / 0" /></label>
           <label className="field"><span>思考模式</span><select value={form.thinkingMode || 'default'} onChange={(e) => setForm({ ...form, thinkingMode: e.target.value as ThinkingMode })}><option value="default">跟随模型默认</option><option value="enabled">开启深度思考</option><option value="disabled">关闭深度思考</option></select></label>
           <label className="field"><span>思考强度</span><select value={form.reasoningEffort || 'default'} onChange={(e) => setForm({ ...form, reasoningEffort: e.target.value as ReasoningEffort })}><option value="default">默认</option><option value="high">High</option><option value="max">Max</option></select></label>
         </div>
-        <label className="field" style={{ marginTop: 14 }}>
-          <span>扩展配置 JSON</span>
-          <textarea value={form.configJson || ''} onChange={(e) => {
-            const configJson = e.target.value;
-            try {
-              setForm({ ...form, configJson, ...thinkingSettingsFromConfig(parseProviderConfig(configJson)) });
-            } catch {
-              setForm({ ...form, configJson });
-            }
-          }} />
-        </label>
+        {showsModelConfig ? (
+          <div className="models-params">
+            <div className="models-params-head">
+              模型参数：输入值可写多个候选值（逗号分隔），画布会渲染成下拉；勾选“作为参数”时以「参数字段: 输入值」下发，
+              否则以「字段名称 输入值」写进提示词；“显示在画布”控制该行是否出现在画布的参数面板
+            </div>
+            <div className="models-param-table">
+              <div className="models-param-head">
+                <span>字段名称</span>
+                <span>参数字段</span>
+                <span>输入值</span>
+                <span>作为参数</span>
+                <span>显示在画布</span>
+                <span />
+              </div>
+              {modelParamRows.map((row, index) => (
+                <div className="models-param-row" key={index}>
+                  <input
+                    value={row.name}
+                    placeholder="画面比例"
+                    onChange={(e) => updateModelParamRow(index, { name: e.target.value })}
+                  />
+                  <input
+                    value={row.field}
+                    list="param-field-suggestions"
+                    placeholder="aspect_ratio"
+                    onChange={(e) => updateModelParamRow(index, { field: e.target.value })}
+                  />
+                  <input
+                    value={row.value}
+                    placeholder="16:9, 9:16"
+                    onChange={(e) => updateModelParamRow(index, { value: e.target.value })}
+                  />
+                  <select
+                    value={row.asParam ? 'yes' : 'no'}
+                    onChange={(e) => updateModelParamRow(index, { asParam: e.target.value === 'yes' })}
+                  >
+                    <option value="yes">是</option>
+                    <option value="no">否</option>
+                  </select>
+                  <select
+                    value={row.showInCanvas ? 'yes' : 'no'}
+                    onChange={(e) => updateModelParamRow(index, { showInCanvas: e.target.value === 'yes' })}
+                  >
+                    <option value="yes">是</option>
+                    <option value="no">否</option>
+                  </select>
+                  <button className="table-btn danger" type="button" onClick={() => removeModelParamRow(index)}>删除</button>
+                </div>
+              ))}
+            </div>
+            <div className="models-preset-actions">
+              <button className="table-btn" type="button" onClick={addModelParamRow}>+ 添加参数</button>
+              <button className="table-btn" type="button" onClick={() => applyPreset('image')}>填入图片预模板</button>
+              <button className="table-btn" type="button" onClick={() => applyPreset('video')}>填入 Seedance 视频模板</button>
+            </div>
+            <datalist id="param-field-suggestions">
+              {FIELD_SUGGESTIONS.map((item) => <option key={item} value={item} />)}
+            </datalist>
+          </div>
+        ) : null}
+
+
+
+        <div className="models-advanced">
+          <button className="models-advanced-toggle" type="button" onClick={() => setAdvancedOpen((value) => !value)}>
+            {advancedOpen ? '收起高级配置' : '高级配置（其余扩展字段）'}
+          </button>
+          {advancedOpen ? (
+            <label className="field">
+              <span>扩展配置 JSON</span>
+              <textarea value={form.configJson || ''} onChange={(e) => {
+                const configJson = e.target.value;
+                try {
+                  setForm({ ...form, configJson, ...thinkingSettingsFromConfig(parseProviderConfig(configJson)) });
+                } catch {
+                  setForm({ ...form, configJson });
+                }
+              }} />
+            </label>
+          ) : null}
+        </div>
       </Modal>
 
       <Modal

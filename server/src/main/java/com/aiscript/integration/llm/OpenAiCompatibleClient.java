@@ -54,9 +54,11 @@ public class OpenAiCompatibleClient implements LlmClient {
     private String sendChat(String systemPrompt, String userPrompt, List<String> imageUrls, String requestedModel) {
         SysApiProviderConfig provider = requireProvider(requestedModel);
         Map<String, Object> config = JsonUtils.toMap(provider.getConfigJson());
-        String configuredModel = String.valueOf(config.getOrDefault("model", "gpt-4o-mini"));
-        String model = StringUtils.hasText(requestedModel)
-            && requestedModel.equalsIgnoreCase(configuredModel) ? requestedModel : configuredModel;
+        // 统一约定：config_json.model 优先，其次是调用方传入的模型，最后才是默认值
+        Object configuredModel = config.get("model");
+        String model = configuredModel != null && StringUtils.hasText(String.valueOf(configuredModel))
+            ? String.valueOf(configuredModel).trim()
+            : StringUtils.hasText(requestedModel) ? requestedModel.trim() : "gpt-4o-mini";
         Map<String, Object> payload = chatPayload(systemPrompt, userPrompt, imageUrls, config, model);
         HttpRequest.Builder builder = requestBuilder(provider)
             .POST(HttpRequest.BodyPublishers.ofString(JsonUtils.toJson(payload)));
@@ -220,11 +222,25 @@ public class OpenAiCompatibleClient implements LlmClient {
     }
 
     private String normalizeEndpointUrl(SysApiProviderConfig provider) {
-        String endpointUrl = provider.getEndpointUrl().trim();
-        if ("deepseek".equalsIgnoreCase(provider.getPlatform()) && endpointUrl.matches("(?i).*/chat/completion/?$")) {
-            return endpointUrl.replaceFirst("(?i)/chat/completion/?$", "/chat/completions");
+        return normalizeEndpointUrl(provider.getPlatform(), provider.getEndpointUrl());
+    }
+
+    /**
+     * 兼容只填了 base 的配置：火山方舟 https://.../api/v3、OpenAI 兼容 https://.../v1
+     * 都会补齐 /chat/completions；已经带完整路径的不动。
+     */
+    static String normalizeEndpointUrl(String platform, String endpointUrl) {
+        if (!StringUtils.hasText(endpointUrl)) {
+            return endpointUrl;
         }
-        return endpointUrl;
+        String url = endpointUrl.trim();
+        if ("deepseek".equalsIgnoreCase(platform) && url.matches("(?i).*/chat/completion/?$")) {
+            return url.replaceFirst("(?i)/chat/completion/?$", "/chat/completions");
+        }
+        if (url.matches("(?i).*/(v1|v2|v3|v4)/?")) {
+            return url.replaceAll("/+$", "") + "/chat/completions";
+        }
+        return url;
     }
 
     private Object normalizeThinking(Object value) {

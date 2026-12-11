@@ -6,13 +6,16 @@ export interface CreativeResourceForm extends Omit<CreativeResourceSaveParams, '
 }
 
 export const creativeTypeLabels: Record<CreativeResourceType, string> = {
-  character: '角色', style: '风格', effect: '特效',
+  character: '角色', style: '风格', effect: '特效', outfit: '服装',
 };
+
+export const outfitCategories = ['儿童男', '儿童女', '男成人', '女成人'] as const;
 
 export const creativeTypeDescriptions: Record<CreativeResourceType, string> = {
   character: '管理人物形象、参考视图与角色一致性提示词。',
   style: '整理画面美学、色彩与光线，让创作风格可复用。',
   effect: '维护镜头运动与视觉效果，清晰展示每一种创作效果。',
+  outfit: '按儿童和成人分类管理服装参考图，发布后显示在角色造型室。',
 };
 
 const createCode = (type: CreativeResourceType) => `${type}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -100,10 +103,11 @@ export function creativeMediaPreviewUrl(value: string, baseUrl: string): string 
 export function creativeResourcePayload(form: CreativeResourceForm): CreativeResourceSaveParams {
   const code = checkedText(form.code, '资源编码', creativeResourceLimits.code, true);
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(code)) throw new Error('资源编码仅支持小写字母、数字及单个连字符，不能以连字符开头或结尾');
-  if (!['character', 'style', 'effect'].includes(form.type)) throw new Error('请选择有效的资源类型');
+  if (!Object.prototype.hasOwnProperty.call(creativeTypeLabels, form.type)) throw new Error('请选择有效的资源类型');
   if (!['draft', 'published'].includes(form.status)) throw new Error('请选择有效的发布状态');
   const name = checkedText(form.name, '资源名称', creativeResourceLimits.name, true);
   const category = checkedText(form.category, '分类', creativeResourceLimits.category, true);
+  if (form.type === 'outfit' && !outfitCategories.some(item => item === category)) throw new Error('请选择有效的服装分类');
   const description = checkedText(form.description, '简介', creativeResourceLimits.description);
   const prompt = checkedText(form.prompt, '创作提示词', creativeResourceLimits.prompt);
   const negativePrompt = checkedText(form.negativePrompt || '', '负面提示词', creativeResourceLimits.negativePrompt);
@@ -126,8 +130,8 @@ export function creativeResourcePayload(form: CreativeResourceForm): CreativeRes
   const tags = [...new Set(form.tagsText.split(/[,，\n]/).map(tag => checkedText(tag, '标签', creativeResourceLimits.tag)).filter(Boolean))];
   if (tags.length > creativeResourceLimits.tags) throw new Error('标签最多 20 个');
   if (!Number.isInteger(form.sortOrder) || Math.abs(form.sortOrder) > creativeResourceLimits.sortOrder) throw new Error('排序值须为 -100000 到 100000 之间的整数');
-  if (form.status === 'published' && (!coverUrl || !prompt || !licenseNote)) {
-    throw new Error('发布前请补充封面、创作提示词和授权／审核说明');
+  if (form.status === 'published' && (!coverUrl || !licenseNote || (form.type !== 'outfit' && !prompt))) {
+    throw new Error(form.type === 'outfit' ? '发布前请上传服装图并填写授权说明' : '发布前请补充封面、创作提示词和授权／审核说明');
   }
   return {
     code, type: form.type, name, category, description, coverUrl, previewVideoUrl, gallery, tags,

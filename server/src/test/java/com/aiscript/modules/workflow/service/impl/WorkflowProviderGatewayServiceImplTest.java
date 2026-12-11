@@ -7,12 +7,17 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import com.aiscript.integration.image.ImageGenerationClient;
 import com.aiscript.integration.llm.LlmClient;
 import com.aiscript.integration.audio.MusicGenerationClient;
+import com.aiscript.integration.provider.AsyncProviderJobClient;
 import com.aiscript.integration.tts.TtsClient;
 import com.aiscript.integration.video.VideoAssemblyClient;
 import com.aiscript.integration.video.VideoGenerationClient;
 import com.aiscript.modules.workflow.dto.WorkflowProviderExecuteDTO;
+import com.aiscript.modules.workflow.dto.WorkflowProviderPollDTO;
+import com.aiscript.modules.system.entity.SysApiProviderConfig;
+import com.aiscript.modules.system.service.ProviderConfigService;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class WorkflowProviderGatewayServiceImplTest {
@@ -75,6 +80,33 @@ class WorkflowProviderGatewayServiceImplTest {
     }
 
     @Test
+    void imageNodeOwnReferencesAndUploadedFilesReachImageModel() {
+        String mirrored = "https://cdn.example/mirror.png";
+        String uploaded = "https://cdn.example/uploaded.png";
+        ImageGenerationClient referenceAwareImage = (prompt, references, options) -> {
+            assertEquals(List.of(mirrored, uploaded), references);
+            return Map.of("assetUrl", "https://cdn.example/generated-with-refs.png");
+        };
+        WorkflowProviderGatewayServiceImpl service = new WorkflowProviderGatewayServiceImpl(
+            llm, music, referenceAwareImage, video, editor, tts, null, null
+        );
+        WorkflowProviderExecuteDTO dto = request("image", Map.of(
+            "prompt", "根据旁白者生成分镜图",
+            "referenceUrls", List.of(mirrored),
+            "uploadedReferences", List.of(Map.of("name", "旁白者", "url", uploaded))
+        ));
+        dto.setInputs(Map.of("upstream", Map.of(
+            "script", Map.of("kind", "scriptGenerator"),
+            "duplicate", Map.of("kind", "image", "assetUrl", mirrored)
+        )));
+
+        assertEquals(
+            "https://cdn.example/generated-with-refs.png",
+            service.execute(dto).getOutput().get("assetUrl")
+        );
+    }
+
+    @Test
     void creativeLibraryReferenceImagesAndTemplateTextReachImageModel() {
         ImageGenerationClient referenceAwareImage = (prompt, references, options) -> {
             assertTrue(prompt.contains("产品置于窗边"));
@@ -110,6 +142,109 @@ class WorkflowProviderGatewayServiceImplTest {
             "resourcePreviewVideoUrl", "https://cdn.example/preview.mp4"
         ))));
         assertEquals("https://cdn.example/result.mp4", service.execute(dto).getOutput().get("assetUrl"));
+    }
+
+    @Test
+    void generatedVideoIsTrimmedToScriptShotDuration() {
+        VideoAssemblyClient durationAwareEditor = new VideoAssemblyClient() {
+            @Override
+            public Map<String, Object> assemble(List<String> clips, Map<String, Object> options) {
+                return Map.of("assetUrl", "unused");
+            }
+
+            @Override
+            public String trimVideo(String videoUrl, double seconds) {
+                assertEquals(1.5, seconds);
+                return "https://cdn.example/trimmed-1.5s.mp4";
+            }
+        };
+        WorkflowProviderGatewayServiceImpl service = new WorkflowProviderGatewayServiceImpl(
+            llm, music, image, video, durationAwareEditor, tts, null, null
+        );
+        WorkflowProviderExecuteDTO dto = request("video", Map.of(
+            "prompt", "第 2 镜视频",
+            "durationSeconds", 1.5,
+            "targetDurationSeconds", 1.5
+        ));
+
+        var output = service.execute(dto).getOutput();
+
+        assertEquals("https://cdn.example/trimmed-1.5s.mp4", output.get("assetUrl"));
+        assertEquals(1.5, output.get("durationSeconds"));
+        assertTrue(Boolean.TRUE.equals(output.get("durationTrimmed")));
+    }
+
+    @Test
+    void asyncVideoKeepsTargetDurationUntilFinalPoll() {
+        AtomicInteger polls = new AtomicInteger();
+        AsyncProviderJobClient async = new AsyncProviderJobClient() {
+            @Override
+            public boolean enabled(SysApiProviderConfig provider) { return true; }
+
+            @Override
+            public Map<String, Object> acceptSubmission(SysApiProviderConfig provider, Map<String, Object> response) {
+                return Map.of("status", "pending", "taskId", "task-1");
+            }
+
+            @Override
+            public Map<String, Object> poll(SysApiProviderConfig provider, String taskId) {
+                return polls.incrementAndGet() == 1
+                    ? Map.of("status", "pending", "taskId", taskId)
+                    : Map.of("status", "success", "taskId", taskId, "assetUrl", "https://cdn.example/four-seconds.mp4");
+            }
+        };
+        SysApiProviderConfig provider = new SysApiProviderConfig();
+        provider.setId(7);
+        provider.setProviderType("video");
+        provider.setProviderName("豆包视频");
+        ProviderConfigService providerConfigs = new ProviderConfigService() {
+            @Override public com.aiscript.common.api.PageResult<com.aiscript.modules.system.vo.ProviderConfigVO> page(
+                com.aiscript.common.pagination.PageQuery query, String providerType) { throw new UnsupportedOperationException(); }
+            @Override public com.aiscript.modules.system.vo.ProviderConfigVO save(
+                Integer id, com.aiscript.modules.system.dto.ProviderConfigSaveDTO dto) { throw new UnsupportedOperationException(); }
+            @Override public void delete(Integer id) { throw new UnsupportedOperationException(); }
+            @Override public SysApiProviderConfig firstEnabled(String providerType) { return provider; }
+            @Override public SysApiProviderConfig resolveEnabled(String providerType, String model) { return provider; }
+            @Override public List<SysApiProviderConfig> listEnabled() { return List.of(provider); }
+            @Override public SysApiProviderConfig getEnabled(Integer id) { return provider; }
+        };
+        VideoGenerationClient pendingVideo = new VideoGenerationClient() {
+            @Override public String generateVideo(String prompt) { return "unused"; }
+            @Override public Map<String, Object> generateVideoResult(
+                String prompt, String model, Map<String, Object> options
+            ) {
+                return Map.of("status", "pending", "taskId", "task-1");
+            }
+        };
+        VideoAssemblyClient trimmer = new VideoAssemblyClient() {
+            @Override public Map<String, Object> assemble(List<String> clips, Map<String, Object> options) {
+                return Map.of("assetUrl", "unused");
+            }
+            @Override public String trimVideo(String videoUrl, double seconds) {
+                assertEquals(1.5, seconds);
+                return "https://cdn.example/trimmed-1.5s.mp4";
+            }
+        };
+        WorkflowProviderGatewayServiceImpl service = new WorkflowProviderGatewayServiceImpl(
+            llm, music, image, pendingVideo, trimmer, tts, providerConfigs, async
+        );
+        WorkflowProviderExecuteDTO execute = request("video", Map.of(
+            "durationSeconds", 1.5,
+            "targetDurationSeconds", 1.5
+        ));
+        assertEquals("pending", service.execute(execute).getOutput().get("status"));
+
+        WorkflowProviderPollDTO poll = new WorkflowProviderPollDTO();
+        poll.setTenantId(1);
+        poll.setRunId("10");
+        poll.setNodeId("node-1");
+        poll.setProviderId("7");
+        poll.setTaskId("task-1");
+        assertEquals("pending", service.poll(poll).getOutput().get("status"));
+        assertEquals(
+            "https://cdn.example/trimmed-1.5s.mp4",
+            service.poll(poll).getOutput().get("assetUrl")
+        );
     }
 
     private WorkflowProviderGatewayServiceImpl service() {

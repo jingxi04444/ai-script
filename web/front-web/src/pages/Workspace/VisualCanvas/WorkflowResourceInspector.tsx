@@ -18,6 +18,7 @@ import {
 import type { WorkflowNode, WorkflowNodeData, WorkflowNodeKind } from '../../../types/workflow';
 import { creativeResourceLabels, isCreativeResourceType } from '../../../types/creativeResource';
 import { useWorkflowStore } from '../../../stores/workflowStore';
+import { formatModelLabel } from '../../../utils/modelLabel';
 import './workflow-resource-inspector.css';
 
 interface ResourceOption {
@@ -61,7 +62,7 @@ const kindIcons: Partial<Record<WorkflowNodeKind, React.ReactNode>> = {
   storyboard: <FileTextOutlined />, scriptGenerator: <FileTextOutlined />, image: <FileImageOutlined />,
   result: <FileImageOutlined />, categorySkill: <ThunderboltOutlined />, prompt: <ThunderboltOutlined />,
   batchMaterial: <PlayCircleFilled />, editor: <ScissorOutlined />, export: <CloudDownloadOutlined />,
-  note: <FileTextOutlined />,
+  audio: <AudioOutlined />, music: <AudioOutlined />, voice: <AudioOutlined />, note: <FileTextOutlined />,
 };
 
 const parameterRows = (data: WorkflowNodeData) => {
@@ -71,9 +72,10 @@ const parameterRows = (data: WorkflowNodeData) => {
   ];
   switch (data.kind) {
     case 'categorySkill': return [['品类', data.category || '美妆个护'], ['能力', data.renderMode || 'AI 场景合成'], ['Skill', data.skillCode || 'category-scene-v1']];
-    case 'prompt': return [['模型', data.model || '商业分镜提示词模型'], ['输入', '脚本 + 场景 + 产品'], ['输出', '结构化镜头提示词']];
-    case 'batchMaterial': return [['模型', data.model || '通用品类视频模型'], ['镜头数', `${data.batchSize || 100} 个`], ['比例', data.aspectRatio || '9:16']];
-    case 'editor': return [['引擎', data.model || 'AI 智能剪辑引擎'], ['成片', `${data.outputCount || 15} 条`], ['规格', `${data.aspectRatio || '9:16'} · ${data.resolution || '1080P'}`]];
+    case 'prompt': return [['模型', formatModelLabel(data.model) || '商业分镜提示词模型'], ['输入', '脚本 + 场景 + 产品'], ['输出', '结构化镜头提示词']];
+    case 'batchMaterial': return [['模型', formatModelLabel(data.model) || '通用品类视频模型'], ['镜头数', `${data.batchSize || 100} 个`], ['比例', data.aspectRatio || '9:16']];
+    case 'audio': return [['模式', data.audioMode === 'music' ? '背景音乐' : '旁白 / 配音'], ['模型', formatModelLabel(data.model) || '音频模型'], ['输出', data.audioFormat || 'mp3']];
+    case 'editor': return [['引擎', formatModelLabel(data.model) || 'AI 智能剪辑引擎'], ['成片', `${data.outputCount || 15} 条`], ['规格', `${data.aspectRatio || '9:16'} · ${data.resolution || '1080P'}`]];
     case 'export': return [['成片', `${data.outputCount || 15} 条`], ['规格', `${data.aspectRatio || '9:16'} · ${data.resolution || '1080P'}`], ['状态', data.status === 'success' ? '可导出' : '等待合成']];
     default: return [['类型', '画布资源'], ['状态', data.resourceName ? '已引用' : '待选择'], ['连接', '支持左右双向连线']];
   }

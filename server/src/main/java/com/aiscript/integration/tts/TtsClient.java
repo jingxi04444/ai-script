@@ -12,4 +12,12 @@ public interface TtsClient {
     default Map<String, Object> synthesizeResult(String text, String voice, String model) {
         return Map.of("assetUrl", synthesize(text, voice, model));
     }
+
+    default Map<String, Object> synthesizeResult(TtsSynthesisRequest request) {
+        return synthesizeResult(
+            request.text(),
+            request.voice() == null ? null : request.voice().speakerId(),
+            request.model()
+        );
+    }
 }

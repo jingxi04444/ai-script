@@ -6,6 +6,7 @@ import static org.mockito.Mockito.*;
 
 import com.aiscript.common.api.ResultCode;
 import com.aiscript.common.exception.BusinessException;
+import com.aiscript.framework.storage.StorageClient;
 import com.aiscript.modules.system.dto.CreativeResourceMediaDTO;
 import com.aiscript.modules.system.dto.CreativeResourceQueryDTO;
 import com.aiscript.modules.system.dto.CreativeResourceSaveDTO;
@@ -35,7 +36,7 @@ class CreativeResourceServiceImplTest {
     @BeforeEach
     void setup() {
         mapper = mock(SysCreativeResourceMapper.class);
-        service = new CreativeResourceServiceImpl(mapper, new ObjectMapper());
+        service = new CreativeResourceServiceImpl(mapper, new ObjectMapper(), mock(StorageClient.class));
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), "creative-test"), SysCreativeResource.class);
         login("admin");
         when(mapper.findReservedCode(anyString())).thenReturn(null);

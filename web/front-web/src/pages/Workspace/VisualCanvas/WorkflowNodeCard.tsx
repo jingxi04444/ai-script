@@ -1,7 +1,12 @@
-import { memo, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, memo, useEffect, useRef, useState, type ReactNode } from 'react';
+import { message } from 'antd';
+import api from '../../../api/request';
+import { fileApi } from '../../../api/asset';
 import CanvasIcon from './CanvasIcon';
-import { Handle, Position, type NodeProps } from '@xyflow/react';
+import CharacterPickerDialog, { type CharacterPickerOption } from './CharacterPickerDialog';
+import { Handle, NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import { workflowApi } from '../../../api/workflow';
+import { ttsApi, type VoiceProviderCatalog } from '../../../api/tts';
 import { config } from '../../../config';
 import { useWorkflowStore } from '../../../stores/workflowStore';
 import type { WorkflowModelOption, WorkflowNode, WorkflowNodeData, WorkflowNodeKind, WorkflowNodeStatus } from '../../../types/workflow';
@@ -12,8 +17,13 @@ import './template-resource-node.css';
 import './character-image-node.css';
 import './node-editors.css';
 import NodeAdvancedSettings from './NodeAdvancedSettings';
+import ScriptWorkbench from './ScriptWorkbench';
+import VideoAssetToolbar from './VideoAssetToolbar';
+import VideoParameterSelector from './VideoParameterSelector';
+import VoicePickerDialog from './VoicePickerDialog';
 import { useEditorPopover } from './useEditorPopover';
 import { referenceSelectionPatch, type FrameRole } from '../../../utils/workflowReferences';
+import { formatModelLabel } from '../../../utils/modelLabel';
 
 const nodeIcons: Record<WorkflowNodeKind, React.ReactNode> = {
   storyboard: <CanvasIcon name="FileTextOutlined" />,
@@ -31,6 +41,7 @@ const nodeIcons: Record<WorkflowNodeKind, React.ReactNode> = {
   batchMaterial: <CanvasIcon name="PlaySquareOutlined" />,
   result: <CanvasIcon name="CheckCircleFilled" />,
   video: <CanvasIcon name="VideoCameraOutlined" />,
+  audio: <CanvasIcon name="SoundOutlined" />,
   music: <CanvasIcon name="SoundOutlined" />,
   voice: <CanvasIcon name="AudioOutlined" />,
   editor: <CanvasIcon name="ScissorOutlined" />,
@@ -63,7 +74,7 @@ const resourceKinds = new Set<WorkflowNodeKind>([
   'note',
 ]);
 
-const editorKinds = new Set<WorkflowNodeKind>(['text', 'image', 'video', 'music', 'voice']);
+const editorKinds = new Set<WorkflowNodeKind>(['text', 'image', 'video', 'audio', 'music', 'voice', 'prompt', 'storyboard', 'note']);
 
 const outputKinds = new Set<WorkflowNodeKind>(['batchMaterial', 'result', 'editor', 'export']);
 
@@ -78,6 +89,8 @@ export const isWorkflowEditorKind = (kind: WorkflowNodeKind) => editorKinds.has(
 
 const mediaKinds = new Set<WorkflowNodeKind>(['image', 'video', 'batchMaterial', 'result']);
 const visualResourceKinds = new Set<WorkflowNodeKind>(['product', 'scene', 'character']);
+const MAX_IMAGE_REFERENCES = 4;
+const MAX_IMAGE_REFERENCE_SIZE = 20 * 1024 * 1024;
 
 const numberValue = (value: string, fallback: number) => {
   const parsed = Number(value);
@@ -96,6 +109,9 @@ const nodeMetric = (data: WorkflowNodeData) => {
   if (data.kind === 'image') return `${data.batchSize || 1} 张图片`;
   if (data.kind === 'video') return `${data.batchSize || 1} 个视频镜头`;
   if (data.kind === 'batchMaterial') return `${data.batchSize || 100} 个品类镜头`;
+  if (data.kind === 'audio') return data.audioMode === 'music'
+    ? data.musicStyle || '背景音乐'
+    : data.voiceProfile?.displayName || data.voice || '旁白配音';
   if (data.kind === 'music') return data.musicStyle || '商业音乐';
   if (data.kind === 'voice') return data.voice || '自然口播';
   if (data.kind === 'editor' || data.kind === 'export') return `${data.outputCount || 15} 条成片`;
@@ -103,6 +119,7 @@ const nodeMetric = (data: WorkflowNodeData) => {
 };
 
 interface EditorBodyProps {
+  nodeId: string;
   data: WorkflowNodeData;
   isBusy: boolean;
   onChange: (patch: Partial<WorkflowNodeData>) => void;
@@ -111,28 +128,91 @@ interface EditorBodyProps {
 }
 
 const ReferenceStrip = ({
+  nodeId,
   data,
   video = false,
   audio = false,
   onChange,
   onStartCanvasSelection,
 }: {
+  nodeId?: string;
   data: WorkflowNodeData;
   video?: boolean;
   audio?: boolean;
   onChange: (patch: Partial<WorkflowNodeData>) => void;
   onStartCanvasSelection: EditorBodyProps['onStartCanvasSelection'];
 }) => {
+  const canvasNodes = useWorkflowStore((state) => state.nodes);
+  const removeReferenceConnection = useWorkflowStore((state) => state.removeReferenceConnection);
+  const imageFileInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingImages, setUploadingImages] = useState(false);
   const referenceLabels = data.referenceLabels || [];
   const referenceMarks = data.referenceMarks || [];
+  const uploadedReferences = data.uploadedReferences || [];
+  const syncedReferenceUrls = data.batchGroupSourceId && Array.isArray(data.referenceUrls)
+    ? data.referenceUrls.filter((url): url is string => typeof url === 'string' && Boolean(url))
+    : [];
   const frameEntries: Array<{ label: string; index: number; role?: FrameRole }> = video ? [
     ...(data.firstFrameNodeId ? [{ label: data.firstFrameLabel || '首帧', index: (data.referenceNodeIds || []).indexOf(data.firstFrameNodeId), role: 'firstFrame' as const }] : []),
     ...(data.lastFrameNodeId ? [{ label: data.lastFrameLabel || '尾帧', index: (data.referenceNodeIds || []).indexOf(data.lastFrameNodeId), role: 'lastFrame' as const }] : []),
   ] : [];
   const referenceEntries = [...frameEntries, ...referenceLabels.map((label, index) => ({ label, index, role: undefined })).filter(item => !video || ![data.firstFrameNodeId, data.lastFrameNodeId].includes(data.referenceNodeIds?.[item.index]))];
-  const hasReferences = Boolean(data.assetUrl || referenceLabels.length || referenceMarks.length);
+  const hasReferences = Boolean(
+    syncedReferenceUrls.length
+    || data.assetUrl
+    || uploadedReferences.length
+    || referenceLabels.length
+    || referenceMarks.length
+  );
+
+  const uploadImageReferences = async (files: File[]) => {
+    if (!files.length || uploadingImages) return;
+    const current = data.uploadedReferences || [];
+    const available = Math.max(0, MAX_IMAGE_REFERENCES - syncedReferenceUrls.length - current.length);
+    if (!available) {
+      message.warning(`最多引用 ${MAX_IMAGE_REFERENCES} 张图片`);
+      return;
+    }
+    const accepted = files.filter((file) => {
+      if (!file.type.startsWith('image/')) {
+        message.warning(`${file.name} 不是支持的图片格式`);
+        return false;
+      }
+      if (file.size > MAX_IMAGE_REFERENCE_SIZE) {
+        message.warning(`${file.name} 超过 20MB`);
+        return false;
+      }
+      return true;
+    }).slice(0, available);
+    if (!accepted.length) return;
+    setUploadingImages(true);
+    try {
+      const uploaded = [];
+      for (const file of accepted) {
+        const result = await fileApi.upload(file, 'canvas-image-references');
+        if (!result.url) throw new Error('上传未返回素材地址');
+        uploaded.push({
+          id: result.objectKey || `${Date.now()}-${file.name}`,
+          url: result.url,
+          name: result.fileName || file.name,
+          contentType: result.contentType || file.type,
+        });
+      }
+      onChange({ uploadedReferences: [...current, ...uploaded] });
+      message.success(`已加入 ${uploaded.length} 张图片参考`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '图片参考上传失败，请重试');
+    } finally {
+      setUploadingImages(false);
+    }
+  };
 
   const removeReference = (index: number) => {
+    const sourceId = data.referenceNodeIds?.[index];
+    if (nodeId && sourceId) {
+      removeReferenceConnection(nodeId, sourceId);
+      return;
+    }
     onChange({
       referenceNodeIds: (data.referenceNodeIds || []).filter((_, itemIndex) => itemIndex !== index),
       referenceLabels: referenceLabels.filter((_, itemIndex) => itemIndex !== index),
@@ -147,18 +227,56 @@ const ReferenceStrip = ({
 
   return (
     <div className={`workflow-reference-strip${hasReferences ? ' has-asset' : ''}`}>
-      <div className="workflow-reference-actions">
-        <button type="button" className={referenceLabels.length ? 'selected' : ''} onClick={() => onStartCanvasSelection('reference', video ? 'firstFrame' : undefined)}>
-          <CanvasIcon name="PlusOutlined" />{video ? '首帧参考' : '参考'}
-        </button>
-        {video ? <button type="button" onClick={() => onStartCanvasSelection('reference', 'lastFrame')}><CanvasIcon name="PlusOutlined" />尾帧参考</button> : null}
-        {!audio ? <button type="button" className={referenceMarks.length ? 'selected' : ''} onClick={() => onStartCanvasSelection('mark')}>
-          <CanvasIcon name="TagsOutlined" />{video ? '动作参考' : '标记'}
-        </button> : null}
-      </div>
+      {video && nodeId ? (
+        <VideoAssetToolbar
+          nodeId={nodeId}
+          data={data}
+          onChange={onChange}
+          onStartCanvasSelection={onStartCanvasSelection}
+        />
+      ) : (
+        <div className="workflow-reference-actions">
+          <button type="button" className={referenceLabels.length ? 'selected' : ''} onClick={() => onStartCanvasSelection('reference')}>
+            <CanvasIcon name="PlusOutlined" />参考
+          </button>
+          {data.kind === 'image' ? (
+            <button type="button" disabled={uploadingImages} onClick={() => imageFileInputRef.current?.click()}>
+              <CanvasIcon name="UploadOutlined" />{uploadingImages ? '上传中…' : '上传'}
+            </button>
+          ) : null}
+          {!audio ? <button type="button" className={referenceMarks.length ? 'selected' : ''} onClick={() => onStartCanvasSelection('mark')}>
+            <CanvasIcon name="TagsOutlined" />标记
+          </button> : null}
+          {data.kind === 'image' ? (
+            <input
+              ref={imageFileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              multiple
+              hidden
+              aria-label="上传图片参考"
+              onChange={(event) => {
+                const files = Array.from(event.target.files || []);
+                event.target.value = '';
+                void uploadImageReferences(files);
+              }}
+            />
+          ) : null}
+        </div>
+      )}
       {hasReferences ? (
         <div className="workflow-reference-assets">
-          {data.assetUrl ? (
+          {syncedReferenceUrls.length ? syncedReferenceUrls.map((url, index) => {
+            const label = referenceLabels[index] || '参考资产';
+            return (
+              <div className="workflow-reference-item is-synced-resource" key={`${url}-${index}`}>
+                <button type="button" className="workflow-reference-synced-thumb" title={label} aria-label={label}>
+                  <img src={url} alt={label} loading="lazy" />
+                </button>
+              </div>
+            );
+          }) : null}
+          {!syncedReferenceUrls.length && data.assetUrl ? (
             <div className="workflow-reference-item">
               <button type="button" className="workflow-reference-preview" onClick={() => onStartCanvasSelection('reference')} title="替换参考素材">
                 <img src={data.assetUrl} alt="参考素材" />
@@ -176,10 +294,38 @@ const ReferenceStrip = ({
               </button>
             </div>
           ) : null}
-          {referenceEntries.map(({ label, index, role }) => (
-            <div className="workflow-reference-item" key={`${role || 'reference'}-${label}-${data.referenceNodeIds?.[index] || index}`}>
-              <button type="button" className="workflow-reference-node-chip" onClick={() => onStartCanvasSelection('reference', role)}>
-                <CanvasIcon name={audio ? 'SoundOutlined' : 'FileImageOutlined'} /><span>{label}</span><em>{role === 'firstFrame' ? '首帧参考' : role === 'lastFrame' ? '尾帧参考' : '画布参考'}</em>
+          {uploadedReferences.map((reference) => (
+            <div className="workflow-reference-item is-uploaded" key={reference.id}>
+              <button type="button" className="workflow-reference-preview" title={reference.name}>
+                <img src={reference.url} alt={reference.name} />
+                <span><CanvasIcon name="UploadOutlined" /></span>
+                <em>上传参考</em>
+              </button>
+              <button
+                type="button"
+                className="workflow-reference-remove"
+                aria-label={`移除上传参考：${reference.name}`}
+                title="移除上传参考"
+                onClick={() => onChange({
+                  uploadedReferences: uploadedReferences.filter((item) => item.id !== reference.id),
+                })}
+              >
+                <CanvasIcon name="CloseOutlined" />
+              </button>
+            </div>
+          ))}
+          {!syncedReferenceUrls.length ? referenceEntries.map(({ label, index, role }) => {
+            const sourceId = data.referenceNodeIds?.[index];
+            const sourceNode = canvasNodes.find((node) => node.id === sourceId);
+            const previewUrl = sourceNode?.data.resourceCoverUrl
+              || sourceNode?.data.assetUrl
+              || sourceNode?.data.outputUrl
+              || sourceNode?.data.resourceGallery?.[0]?.url;
+            return (
+            <div className="workflow-reference-item" key={`${role || 'reference'}-${label}-${sourceId || index}`}>
+              <button type="button" className={`workflow-reference-node-chip${video ? ' is-video-reference' : ''}`} onClick={() => onStartCanvasSelection('reference', role)}>
+                {previewUrl ? <span className="workflow-reference-thumb"><img src={previewUrl} alt={label} loading="lazy" /></span> : <CanvasIcon name={audio ? 'SoundOutlined' : 'FileImageOutlined'} />}
+                <span>{label}</span><em>{role === 'firstFrame' ? '首帧参考' : role === 'lastFrame' ? '尾帧参考' : '画布参考'}</em>
               </button>
               <button
                 type="button"
@@ -188,19 +334,17 @@ const ReferenceStrip = ({
                 title="移除参考"
                 onClick={() => {
                   if (role) {
-                    onChange(referenceSelectionPatch(data, [], id => data.referenceLabels?.[(data.referenceNodeIds || []).indexOf(id)] || '参考素材', role));
+                    if (nodeId && sourceId) removeReferenceConnection(nodeId, sourceId, role);
+                    else onChange(referenceSelectionPatch(data, [], id => data.referenceLabels?.[(data.referenceNodeIds || []).indexOf(id)] || '参考素材', role));
                     return;
                   }
                   removeReference(index);
-                  const removedId = data.referenceNodeIds?.[index];
-                  if (removedId === data.firstFrameNodeId) onChange({ firstFrameNodeId: undefined, firstFrameLabel: undefined });
-                  if (removedId === data.lastFrameNodeId) onChange({ lastFrameNodeId: undefined, lastFrameLabel: undefined });
                 }}
               >
                 <CanvasIcon name="CloseOutlined" />
               </button>
             </div>
-          ))}
+          );}) : null}
           {referenceMarks.map((mark, index) => (
             <div className="workflow-reference-item" key={`${mark.nodeId}-${mark.parts.join('-')}`}>
               <button type="button" className="workflow-reference-node-chip is-mark" onClick={() => onStartCanvasSelection('mark')}>
@@ -224,10 +368,135 @@ const ReferenceStrip = ({
 };
 
 interface ModelOption {
+  /** 展示名称，可能已去掉日期后缀 */
   name: string;
+  /** 实际提交给供应商的模型标识；缺省时等于 name */
+  value?: string;
   description: string;
   latency?: string;
+  /** 该模型支持的参数选项，来自后台 config_json.params */
+  params?: Record<string, unknown>;
+  /** 模型固定参数，来自后台 config_json.model_params */
+  modelParams?: Array<Record<string, unknown>>;
+  providerId?: string;
+  platform?: string;
 }
+
+/** 读取模型声明的参数可选值，未声明时使用画布默认值 */
+const paramOptions = (option: ModelOption | undefined, key: string, fallback: string[]) => {
+  const raw = option?.params?.[key];
+  if (!Array.isArray(raw) || !raw.length) return fallback;
+  const values = raw.map((item) => String(item)).filter(Boolean);
+  return values.length ? values : fallback;
+};
+
+/** 模型参数里标记为“显示在画布”的行 */
+const visibleModelParams = (option: ModelOption | undefined) => (option?.modelParams || []).filter((row) => {
+  const value = row.value;
+  const visible = row.showInCanvas === undefined || row.showInCanvas === true || String(row.showInCanvas) === 'true';
+  return visible && value !== undefined && String(value).trim() !== '';
+});
+
+/** 输入值支持逗号分隔的多个候选 */
+const paramValueOptions = (value: unknown) => String(value)
+  .split(/[,，]/)
+  .map((item) => item.trim())
+  .filter(Boolean);
+
+/** 后台参数字段与画布节点字段的映射，用于在未单独选择时保留节点已有默认值。 */
+const nodeParamDefault = (data: WorkflowNodeData, key: string): unknown => {
+  const defaults: Record<string, unknown> = {
+    aspectRatio: data.aspectRatio,
+    aspect_ratio: data.aspectRatio,
+    ratio: data.aspectRatio,
+    duration: data.durationSeconds ?? 8,
+    durationSeconds: data.durationSeconds ?? 8,
+    resolution: data.resolution || '720p',
+    generateAudio: data.generateAudio ?? true,
+    generate_audio: data.generateAudio === false ? 'false' : 'true',
+    format: data.format || 'mp4',
+    output_format: data.format || 'mp4',
+    watermark: data.watermark ?? false,
+    omni_reference_task_type: data.omniReferenceTaskType || 'auto',
+    service_tier: data.serviceTier || 'default',
+    return_last_frame: data.returnLastFrame ?? false,
+    execution_expires_after: data.executionExpiresAfter,
+    priority: data.priority,
+    draft: data.draft ?? false,
+    seed: data.seed,
+    n: data.batchSize,
+    batchSize: data.batchSize,
+  };
+  return defaults[key];
+};
+
+/** 只有一个取值的参数作为只读说明行 */
+const canvasParamNote = (option: ModelOption | undefined) => {
+  const rows = visibleModelParams(option).filter((row) => paramValueOptions(row.value).length < 2);
+  if (!rows.length) return '';
+  return '模型固定参数：' + rows
+    .map((row) => `${String(row.name || row.field || '')} ${String(row.value)}`.trim())
+    .join(' · ');
+};
+
+/** 有多个取值的参数在画布上渲染成下拉，选择结果按字段名覆盖默认值 */
+const canvasParamGroups = (
+  option: ModelOption | undefined,
+  data: WorkflowNodeData,
+  onChange: (patch: Partial<WorkflowNodeData>) => void,
+): ParameterGroup[] => visibleModelParams(option)
+  .map((row) => {
+    const values = paramValueOptions(row.value);
+    const key = String(row.field || row.name || '').trim();
+    if (values.length < 2 || !key) return null;
+    const currentMap = data.modelParams && typeof data.modelParams === 'object'
+      ? data.modelParams as Record<string, unknown>
+      : {};
+    if (key === 'duration') {
+      const target = Number(data.targetDurationSeconds || data.durationSeconds || 0);
+      if (target > 0) {
+        const targetValue = String(target);
+        return {
+          label: String(row.name || '单镜头时长'),
+          value: targetValue,
+          options: [
+            { value: targetValue, label: `${targetValue} 秒（按镜号裁切）` },
+            ...values
+              .filter((value) => value !== targetValue)
+              .map((value) => ({ value, label: `${value} 秒` })),
+          ],
+          onChange: (value: string) => {
+            const seconds = numberValue(value, target);
+            onChange({
+              durationSeconds: seconds,
+              targetDurationSeconds: seconds,
+              modelParams: { ...currentMap, duration: value },
+            });
+          },
+        } as ParameterGroup;
+      }
+    }
+    const nodeDefault = nodeParamDefault(data, key);
+    const preferred = currentMap[key] ?? (
+      nodeDefault === undefined || nodeDefault === null ? values[0] : String(nodeDefault)
+    );
+    const current = values.includes(String(preferred)) ? String(preferred) : values[0];
+    return {
+      label: String(row.name || row.field || key),
+      value: values.includes(current) ? current : values[0],
+      options: values.map((value) => ({ value, label: value })),
+      onChange: (value: string) => onChange({ modelParams: { ...currentMap, [key]: value } }),
+    } as ParameterGroup;
+  })
+  .filter((group): group is ParameterGroup => Boolean(group));
+
+/** 当前值若不在可选列表中，补到最前面，避免显示与实际不一致 */
+const ensureCurrent = (values: string[], current: string) => (
+  values.includes(current) ? values : [current, ...values]
+);
+
+/** 选择器与运行时统一用完整模型 ID，展示时才用 name */
+const modelValueOf = (option: ModelOption) => option.value || option.name;
 
 let modelCatalogRequest: Promise<WorkflowModelOption[]> | null = null;
 
@@ -255,8 +524,15 @@ const useProviderModelOptions = (providerTypes: string[], fallback: ModelOption[
       const configured = catalog
         .filter((item) => allowedTypes.has(item.providerType))
         .map((item) => ({
-          name: item.model,
-          description: [item.providerName, item.platform].filter(Boolean).join(' · ') || '数据库 Provider 配置',
+          // 展示名去掉日期后缀，value 保留完整模型 ID
+          name: formatModelLabel(item.model),
+          value: item.model,
+          // 画布只展示模型本身，不再显示提供商名称与平台
+          description: '',
+          params: item.params,
+          modelParams: item.modelParams,
+          providerId: item.providerId,
+          platform: item.platform,
         }));
       setOptions(configured);
     }).catch(() => {
@@ -266,6 +542,25 @@ const useProviderModelOptions = (providerTypes: string[], fallback: ModelOption[
   }, [providerTypeKey]);
 
   return options;
+};
+
+// 模型取值统一以“后端已启用的模型列表”为准：配置值若不在列表中就顺延到列表第一项，
+// 避免历史画布里写死的占位模型名（例如 GVLM 3.1）被当成真实模型提交给后端。
+const resolveModelValue = (configured: string | undefined, options: ModelOption[]) => {
+  if (configured && options.some((option) => modelValueOf(option) === configured)) return configured;
+  return options[0] ? modelValueOf(options[0]) : '';
+};
+
+const useSyncedModel = (
+  configured: string | undefined,
+  options: ModelOption[],
+  onChange: (patch: Partial<WorkflowNodeData>) => void,
+) => {
+  const value = resolveModelValue(configured, options);
+  useEffect(() => {
+    if (value && configured !== value) onChange({ model: value });
+  }, [configured, onChange, value]);
+  return value;
 };
 
 interface ModelSelectorProps {
@@ -289,7 +584,9 @@ const ModelSelector = ({ ariaLabel, icon, value, options, onChange }: ModelSelec
         aria-expanded={open}
         onClick={() => setOpen((visible) => !visible)}
       >
-        {icon}<span>{options.length ? (options.some(option => option.name === value) ? value : '请选择已配置模型') : '暂无可用模型'}</span><CanvasIcon name="DownOutlined" />
+        {icon}<span title={value}>{options.length
+          ? (options.find(option => modelValueOf(option) === value)?.name || '请选择已配置模型')
+          : '暂无可用模型'}</span><CanvasIcon name="DownOutlined" />
       </button>
       {open ? (
         <div className="workflow-model-menu" style={menuStyle} role="listbox" aria-label={ariaLabel}>
@@ -297,18 +594,19 @@ const ModelSelector = ({ ariaLabel, icon, value, options, onChange }: ModelSelec
           {options.map((option) => (
             <button
               type="button"
-              key={option.name}
+              key={modelValueOf(option)}
               role="option"
-              aria-selected={option.name === value}
-              className={option.name === value ? 'selected' : ''}
-              onClick={() => { onChange(option.name); setOpen(false); }}
+              title={modelValueOf(option)}
+              aria-selected={modelValueOf(option) === value}
+              className={modelValueOf(option) === value ? 'selected' : ''}
+              onClick={() => { onChange(modelValueOf(option)); setOpen(false); }}
             >
               <span className="workflow-model-mark">{icon}</span>
               <span className="workflow-model-copy">
                 <strong>{option.name}{option.latency ? <small>{option.latency}</small> : null}</strong>
-                <em>{option.description}</em>
+                {option.description ? <em>{option.description}</em> : null}
               </span>
-              {option.name === value ? <CanvasIcon name="CheckOutlined" /> : null}
+              {modelValueOf(option) === value ? <CanvasIcon name="CheckOutlined" /> : null}
             </button>
           ))}
         </div>
@@ -324,7 +622,7 @@ interface ParameterGroup {
   onChange: (value: string) => void;
 }
 
-const ParameterSelector = ({ ariaLabel, summary, groups, language = false }: { ariaLabel: string; summary: string; groups: ParameterGroup[]; language?: boolean }) => {
+const ParameterSelector = ({ ariaLabel, summary, groups, note, language = false }: { ariaLabel: string; summary: string; groups: ParameterGroup[]; note?: string; language?: boolean }) => {
   const { open, setOpen, ref, menuStyle } = useEditorPopover();
 
   return (
@@ -342,6 +640,7 @@ const ParameterSelector = ({ ariaLabel, summary, groups, language = false }: { a
       </button>
       {open ? (
         <div className="workflow-parameter-menu" style={menuStyle} role="dialog" aria-label={ariaLabel}>
+          {note ? <p className="workflow-parameter-note">{note}</p> : null}
           {groups.map((group) => (
             <section key={group.label}>
               <strong>{group.label}</strong>
@@ -423,29 +722,101 @@ const TextModelSelector = ({ value, options, onChange }: { value: string; option
         onClick={() => setOpen((visible) => !visible)}
       >
         <CanvasIcon name="OpenAIOutlined" />
-        <span>{value}</span>
+        <span title={value}>{options.find(model => modelValueOf(model) === value)?.name || value || '暂无可用模型'}</span>
         <CanvasIcon name="DownOutlined" />
       </button>
       {open ? (
         <div className="workflow-text-model-menu" style={menuStyle} role="listbox" aria-label="文本模型">
+          {!options.length && <div className="workflow-model-empty">请先在后台启用文本模型</div>}
           {options.map((model) => (
             <button
               type="button"
-              key={model.name}
+              key={modelValueOf(model)}
               role="option"
-              aria-selected={model.name === value}
-              className={model.name === value ? 'selected' : ''}
-              onClick={() => { onChange(model.name); setOpen(false); }}
+              title={modelValueOf(model)}
+              aria-selected={modelValueOf(model) === value}
+              className={modelValueOf(model) === value ? 'selected' : ''}
+              onClick={() => { onChange(modelValueOf(model)); setOpen(false); }}
             >
               <span className="workflow-text-model-mark"><CanvasIcon name="OpenAIOutlined" /></span>
               <span className="workflow-text-model-copy">
                 <strong>{model.name}<small>{model.latency}</small></strong>
-                <em>{model.description}</em>
+                {model.description ? <em>{model.description}</em> : null}
               </span>
-              {model.name === value ? <CanvasIcon name="CheckOutlined" /> : null}
+              {modelValueOf(model) === value ? <CanvasIcon name="CheckOutlined" /> : null}
             </button>
           ))}
         </div>
+      ) : null}
+    </div>
+  );
+};
+
+
+
+/** 脚本节点主体：三步进度 + 打开工作台 */
+const ScriptNodeBody = ({ data, nodeId, selected }: { data: WorkflowNodeData; nodeId: string; selected: boolean }) => {
+  const [open, setOpen] = useState(false);
+  const steps = (data.scriptSteps && typeof data.scriptSteps === 'object' ? data.scriptSteps : {}) as Record<string, boolean>;
+  const assetPickCount = data.assetPicks && typeof data.assetPicks === 'object'
+    ? Object.values(data.assetPicks).reduce((total, value) => total + (Array.isArray(value) ? value.length : 0), 0)
+    : 0;
+  const promptCount = data.shotPrompts && typeof data.shotPrompts === 'object'
+    ? Object.keys(data.shotPrompts).length
+    : 0;
+  const shotCount = Array.isArray(data.scriptShots)
+    ? data.scriptShots.length
+    : Number(data.scriptCount || 0);
+  const effectiveSteps = {
+    shots: Boolean(steps.shots || shotCount > 0),
+    assets: Boolean(steps.assets || assetPickCount > 0),
+    prompts: Boolean(steps.prompts || (shotCount > 0 && promptCount >= shotCount)),
+  };
+  const items = [
+    { key: 'shots', label: '确认镜头' },
+    { key: 'assets', label: '准备资产' },
+    { key: 'prompts', label: '合成提示词' },
+  ];
+  return (
+    <div className="workflow-script-node nodrag nowheel">
+      <div className="workflow-script-steps">
+        <div className="workflow-script-icon-row">
+          {items.map((item, index) => (
+            <Fragment key={item.key}>
+              <i className={effectiveSteps[item.key as keyof typeof effectiveSteps] ? 'is-done' : ''}>
+                {effectiveSteps[item.key as keyof typeof effectiveSteps] ? <CanvasIcon name="CheckOutlined" /> : index + 1}
+              </i>
+              {index < items.length - 1 ? <em /> : null}
+            </Fragment>
+          ))}
+        </div>
+        <div className="workflow-script-label-row">
+          {items.map((item) => (
+            <span key={item.key} className={effectiveSteps[item.key as keyof typeof effectiveSteps] ? 'is-done' : ''}>{item.label}</span>
+          ))}
+        </div>
+      </div>
+      <div className="workflow-script-summary">
+        <strong>{String(data.scriptName || '未选择脚本')}</strong>
+        {data.scriptCount ? <small>{String(data.scriptCount)} 个镜头</small> : null}
+      </div>
+      <button type="button" className="workflow-script-open" onClick={() => setOpen(true)}>
+        打开脚本节点 <CanvasIcon name="ArrowRightOutlined" />
+      </button>
+      <NodeToolbar isVisible={selected} position={Position.Top} offset={8} className="workflow-script-toolbar">
+        <button type="button" onClick={() => setOpen(true)}><CanvasIcon name="RedoOutlined" />重新生成</button>
+        <button type="button" disabled={!shotCount} onClick={() => { useWorkflowStore.getState().createShotBatch(nodeId, 'storyboard'); }}>
+          <CanvasIcon name="ApartmentOutlined" />批量生成分镜{shotCount ? ` · ${shotCount}` : ''}
+        </button>
+        <button type="button" disabled={!shotCount} onClick={() => { useWorkflowStore.getState().createShotBatch(nodeId, 'video'); }}>
+          <CanvasIcon name="VideoCameraOutlined" />批量生视频{shotCount ? ` · ${shotCount}` : ''}
+        </button>
+      </NodeToolbar>
+      {open ? (
+        <ScriptWorkbench
+          nodeId={nodeId}
+          onClose={() => setOpen(false)}
+        />
       ) : null}
     </div>
   );
@@ -455,6 +826,7 @@ const TextEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection 
   const [expanded, setExpanded] = useState(false);
   const [referencesOpen, setReferencesOpen] = useState(false);
   const modelOptions = useProviderModelOptions(['llm'], textModels);
+  const modelValue = useSyncedModel(data.model, modelOptions, onChange);
 
   return (
     <div className={`workflow-native-editor workflow-text-editor nodrag nowheel${expanded ? ' is-expanded' : ''}`}>
@@ -475,7 +847,7 @@ const TextEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection 
         onChange={(event) => onChange({ prompt: event.target.value })}
       />
       <footer className="workflow-native-toolbar">
-        <TextModelSelector value={data.model || modelOptions[0]?.name || 'GVLM 3.1'} options={modelOptions} onChange={(model) => onChange({ model })} />
+        <TextModelSelector value={modelValue} options={modelOptions} onChange={(model) => onChange({ model })} />
         <span className="workflow-toolbar-spacer" />
         <div className="workflow-text-toolbar-actions">
           <button type="button" className="workflow-toolbar-icon" title="参考和标记" aria-label="参考和标记" aria-pressed={referencesOpen} onClick={() => setReferencesOpen(value => !value)}><CanvasIcon name="PlusOutlined" /></button>
@@ -499,18 +871,44 @@ const TextEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection 
   );
 };
 
-const ImageEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection }: EditorBodyProps) => {
+const ImageEditorBody = ({ nodeId, data, isBusy, onChange, onRun, onStartCanvasSelection }: EditorBodyProps) => {
   const [expanded, setExpanded] = useState(false);
   const modelOptions = useProviderModelOptions(['image', 'vision'], imageModels);
+  const modelValue = useSyncedModel(data.model, modelOptions, onChange);
   const aspectRatio = data.aspectRatio || '16:9';
   const quality = data.quality || '高画质';
   const resolution = data.resolution || '4K';
   const batchSize = String(data.batchSize || 1);
+  // 参数选项以当前模型在后台声明的为准，未声明时回落到画布默认
+  const activeModel = modelOptions.find((option) => modelValueOf(option) === modelValue);
+  const aspectOptions = ensureCurrent(paramOptions(activeModel, 'aspectRatio', ['1:1', '1:2', '2:1', '9:16', '16:9', '3:4', '4:3', '3:2', '2:3', '5:4', '4:5', '21:9', '9:21']), aspectRatio);
+  const qualityOptions = ensureCurrent(paramOptions(activeModel, 'quality', ['低画质', '标准画质', '高画质']), quality);
+  const resolutionOptions = ensureCurrent(paramOptions(activeModel, 'resolution', ['1K', '2K', '4K']), resolution);
+  const batchOptions = ensureCurrent(paramOptions(activeModel, 'batchSize', ['1', '2', '4', '8']), batchSize);
+  const formatOptions = paramOptions(activeModel, 'format', []);
+  const format = String(data.format || formatOptions[0] || 'png');
+  const fixedParamsNote = canvasParamNote(activeModel);
+  const parameterGroups: ParameterGroup[] = [
+    { label: '画面比例', value: aspectRatio, options: aspectOptions.map((value) => ({ value, label: value })), onChange: (value) => onChange({ aspectRatio: value }) },
+    { label: '画面质量', value: quality, options: qualityOptions.map((value) => ({ value, label: value })), onChange: (value) => onChange({ quality: value }) },
+    { label: '分辨率', value: resolution, options: resolutionOptions.map((value) => ({ value, label: value })), onChange: (value) => onChange({ resolution: value }) },
+    { label: '生成数量', value: batchSize, options: batchOptions.map((value) => ({ value, label: `${value} 张` })), onChange: (value) => onChange({ batchSize: numberValue(value, 1) }) },
+  ];
+  if (formatOptions.length) {
+    parameterGroups.push({ label: '输出格式', value: format, options: formatOptions.map((value) => ({ value, label: value.toUpperCase() })), onChange: (value) => onChange({ format: value }) });
+  }
+  // 后台给这个模型配了画布参数时，完全以配置为准，不再追加内置默认项
+  const modelParamGroups = canvasParamGroups(activeModel, data, onChange);
+  const usesModelParams = (activeModel?.modelParams || []).length > 0;
+  const effectiveGroups = usesModelParams ? modelParamGroups : parameterGroups;
+  const parameterSummary = usesModelParams
+    ? modelParamGroups.map((group) => group.value).join(' · ') || '模型参数'
+    : `${aspectRatio} · ${quality} · ${resolution} · ${batchSize}张${formatOptions.length ? ` · ${format.toUpperCase()}` : ''}`;
 
   return (
     <div className={`workflow-native-editor workflow-image-editor nodrag nowheel${expanded ? ' is-expanded' : ''}`}>
       <EditorExpandButton expanded={expanded} onClick={() => setExpanded((value) => !value)} />
-      <ReferenceStrip data={data} onChange={onChange} onStartCanvasSelection={onStartCanvasSelection} />
+      <ReferenceStrip nodeId={nodeId} data={data} onChange={onChange} onStartCanvasSelection={onStartCanvasSelection} />
       <textarea
         aria-label="图片生成指令"
         value={data.prompt || ''}
@@ -521,20 +919,16 @@ const ImageEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection
         <ModelSelector
           ariaLabel="图片模型"
           icon={<CanvasIcon name="FileImageOutlined" />}
-          value={data.model || modelOptions[0]?.name || 'Lib Image'}
+          value={modelValue}
           options={modelOptions}
           onChange={(model) => onChange({ model })}
         />
         <i />
         <ParameterSelector
           ariaLabel="图片参数"
-          summary={`${aspectRatio} · ${quality} · ${resolution} · ${batchSize}张`}
-          groups={[
-            { label: '画面比例', value: aspectRatio, options: ['1:1', '1:2', '2:1', '9:16', '16:9', '3:4', '4:3', '3:2', '2:3', '5:4', '4:5', '21:9', '9:21'].map((value) => ({ value, label: value })), onChange: (value) => onChange({ aspectRatio: value }) },
-            { label: '画面质量', value: quality, options: ['低画质', '标准画质', '高画质'].map((value) => ({ value, label: value })), onChange: (value) => onChange({ quality: value }) },
-            { label: '分辨率', value: resolution, options: ['1K', '2K', '4K'].map((value) => ({ value, label: value })), onChange: (value) => onChange({ resolution: value }) },
-            { label: '生成数量', value: batchSize, options: ['1', '2', '4', '8'].map((value) => ({ value, label: `${value} 张` })), onChange: (value) => onChange({ batchSize: numberValue(value, 1) }) },
-          ]}
+          summary={parameterSummary}
+          note={fixedParamsNote}
+          groups={effectiveGroups}
         />
         <button type="button" className={`workflow-toolbar-icon${data.autoLink !== false ? ' has-indicator' : ''}`} title="自动引用上游节点" aria-label="自动引用上游节点" aria-pressed={data.autoLink !== false} onClick={() => onChange({ autoLink: data.autoLink === false })}><CanvasIcon name="AppstoreOutlined" /></button>
         <button type="button" className="workflow-toolbar-icon" title="选择画布参考" aria-label="选择画布参考" onClick={() => onStartCanvasSelection('reference')}><CanvasIcon name="CameraOutlined" /></button>
@@ -550,17 +944,54 @@ const ImageEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection
   );
 };
 
-const VideoEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection }: EditorBodyProps) => {
+const VideoEditorBody = ({ nodeId, data, isBusy, onChange, onRun, onStartCanvasSelection }: EditorBodyProps) => {
   const [expanded, setExpanded] = useState(false);
   const modelOptions = useProviderModelOptions(['video'], videoModels);
+  const modelValue = useSyncedModel(data.model, modelOptions, onChange);
   const aspectRatio = data.aspectRatio || '9:16';
-  const duration = String(data.durationSeconds || 5);
-  const batchSize = String(data.batchSize || 1);
+  const duration = String(data.durationSeconds || 8);
+  const resolution = data.resolution || '720p';
+  const generateAudio = data.generateAudio !== false;
+  const format = data.format || 'mp4';
+  const watermark = data.watermark === true;
+  const omniReferenceTaskType = data.omniReferenceTaskType || 'auto';
+  const serviceTier = data.serviceTier || 'default';
+  const returnLastFrame = data.returnLastFrame === true;
+  const draft = data.draft === true;
+  const activeModel = modelOptions.find((option) => modelValueOf(option) === modelValue);
+  const aspectOptions = ensureCurrent(paramOptions(activeModel, 'aspectRatio', ['9:16', '16:9', '1:1', '4:3', '3:4', '21:9', 'adaptive']), aspectRatio);
+  const durationOptions = ensureCurrent(paramOptions(activeModel, 'durationSeconds', ['4', '5', '8', '10', '15', '30', '-1']), duration);
+  const resolutionOptions = ensureCurrent(paramOptions(activeModel, 'resolution', ['480p', '720p', '1080p']), resolution);
+  const formatOptions = ensureCurrent(paramOptions(activeModel, 'format', ['mp4', 'mov']), format);
+  const fixedParamsNote = canvasParamNote(activeModel);
+  const parameterGroups: ParameterGroup[] = [
+    { label: '画面比例', value: aspectRatio, options: aspectOptions.map((value) => ({ value, label: value })), onChange: (value) => onChange({ aspectRatio: value }) },
+    { label: '单镜头时长', value: duration, options: durationOptions.map((value) => ({ value, label: `${value} 秒` })), onChange: (value) => onChange({ durationSeconds: numberValue(value, 8) }) },
+    { label: '分辨率', value: resolution, options: resolutionOptions.map((value) => ({ value, label: value.toUpperCase() })), onChange: (value) => onChange({ resolution: value }) },
+    { label: '生成有声视频', value: String(generateAudio), options: [{ value: 'true', label: '开启' }, { value: 'false', label: '关闭' }], onChange: (value) => onChange({ generateAudio: value === 'true' }) },
+    { label: '输出格式', value: format, options: formatOptions.map((value) => ({ value, label: value.toUpperCase() })), onChange: (value) => onChange({ format: value }) },
+    { label: '视频水印', value: String(watermark), options: [{ value: 'false', label: '关闭' }, { value: 'true', label: '开启' }], onChange: (value) => onChange({ watermark: value === 'true' }) },
+    { label: '参考任务类型', value: omniReferenceTaskType, options: ['auto', 'reference', 'edit', 'extend'].map((value) => ({ value, label: value })), onChange: (value) => onChange({ omniReferenceTaskType: value as WorkflowNodeData['omniReferenceTaskType'] }) },
+    { label: '服务等级', value: serviceTier, options: ['default', 'flex'].map((value) => ({ value, label: value })), onChange: (value) => onChange({ serviceTier: value }) },
+    { label: '返回尾帧', value: String(returnLastFrame), options: [{ value: 'false', label: '关闭' }, { value: 'true', label: '开启' }], onChange: (value) => onChange({ returnLastFrame: value === 'true' }) },
+    { label: '草稿模式', value: String(draft), options: [{ value: 'false', label: '关闭' }, { value: 'true', label: '开启' }], onChange: (value) => onChange({ draft: value === 'true' }) },
+  ];
+  const modelParamGroups = canvasParamGroups(activeModel, data, onChange);
+  // 和图片节点保持一致：后台声明了 model_params 时完全由后台控制可见字段和候选值。
+  const usesModelParams = (activeModel?.modelParams || []).length > 0;
+  const effectiveGroups = usesModelParams ? modelParamGroups : parameterGroups;
+  const parameterSummary = effectiveGroups.slice(0, 5).map((group) => group.value).join(' · ') || '视频参数';
+  const hasPromptSource = Boolean(
+    (data.prompt || '').trim()
+    || data.referenceNodeIds?.length
+    || data.uploadedReferences?.length
+    || data.assetUrl,
+  );
 
   return (
     <div className={`workflow-native-editor workflow-video-editor nodrag nowheel${expanded ? ' is-expanded' : ''}`}>
       <EditorExpandButton expanded={expanded} onClick={() => setExpanded((value) => !value)} />
-      <ReferenceStrip data={data} video onChange={onChange} onStartCanvasSelection={onStartCanvasSelection} />
+      <ReferenceStrip nodeId={nodeId} data={data} video onChange={onChange} onStartCanvasSelection={onStartCanvasSelection} />
       <textarea
         aria-label="视频生成指令"
         value={data.prompt || ''}
@@ -571,27 +1002,24 @@ const VideoEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection
         <ModelSelector
           ariaLabel="视频模型"
           icon={<CanvasIcon name="VideoCameraOutlined" />}
-          value={data.model || modelOptions[0]?.name || '高质量图生视频模型'}
+          value={modelValue}
           options={modelOptions}
           onChange={(model) => onChange({ model })}
         />
         <i />
-        <ParameterSelector
+        <VideoParameterSelector
           ariaLabel="视频参数"
-          summary={`${aspectRatio} · ${duration}秒 · ${batchSize}镜头`}
-          groups={[
-            { label: '画面比例', value: aspectRatio, options: ['9:16', '16:9', '1:1'].map((value) => ({ value, label: value })), onChange: (value) => onChange({ aspectRatio: value }) },
-            { label: '单镜头时长', value: duration, options: ['3', '5', '8', '10'].map((value) => ({ value, label: `${value} 秒` })), onChange: (value) => onChange({ durationSeconds: numberValue(value, 5) }) },
-            { label: '生成镜头', value: batchSize, options: ['1', '4', '16', '100'].map((value) => ({ value, label: `${value} 个` })), onChange: (value) => onChange({ batchSize: numberValue(value, 1) }) },
-          ]}
+          summary={parameterSummary}
+          note={fixedParamsNote}
+          groups={effectiveGroups}
         />
         <button type="button" className={`workflow-toolbar-icon${data.autoLink !== false ? ' has-indicator' : ''}`} title="自动引用上游节点" aria-label="自动引用上游节点" aria-pressed={data.autoLink !== false} onClick={() => onChange({ autoLink: data.autoLink === false })}><CanvasIcon name="AppstoreOutlined" /></button>
         <button type="button" className="workflow-toolbar-icon" title="选择画布参考" aria-label="选择画布参考" onClick={() => onStartCanvasSelection('reference')}><CanvasIcon name="CameraOutlined" /></button>
         <span className="workflow-toolbar-spacer" />
         <ParameterSelector language ariaLabel="视频提示词语言" summary="语言" groups={[{ label: '提示词语言', value: data.language || '中文', options: ['中文', 'English'].map(value => ({ value, label: value })), onChange: language => onChange({ language }) }]} />
         <NodeAdvancedSettings data={data} onChange={onChange} />
-        <span className="workflow-editor-credit"><CanvasIcon name="ThunderboltOutlined" /> {Math.max(1, Number(batchSize)) * 30}</span>
-        <button type="button" className="workflow-editor-run" aria-label="生成视频" disabled={isBusy || !(data.prompt || '').trim()} onClick={onRun}>
+        <span className="workflow-editor-credit"><CanvasIcon name="ThunderboltOutlined" /> 30</span>
+        <button type="button" className="workflow-editor-run" aria-label="生成视频" disabled={isBusy || !hasPromptSource} onClick={onRun}>
           {isBusy ? <CanvasIcon name="LoadingOutlined" spin /> : <CanvasIcon name="ArrowUpOutlined" />}
         </button>
       </footer>
@@ -599,44 +1027,539 @@ const VideoEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection
   );
 };
 
-const AudioEditorBody = ({ data, isBusy, onChange, onRun, onStartCanvasSelection }: EditorBodyProps) => {
+const AudioEditorBody = ({ nodeId, data, isBusy, onChange, onRun, onStartCanvasSelection }: EditorBodyProps) => {
   const [expanded, setExpanded] = useState(false);
+  const [characterOptions, setCharacterOptions] = useState<CharacterPickerOption[]>([]);
+  const [voiceProviders, setVoiceProviders] = useState<VoiceProviderCatalog[]>([]);
+  const [rolePickerOpen, setRolePickerOpen] = useState(false);
+  const [voicePickerOpen, setVoicePickerOpen] = useState(false);
+  const [voicePreviewBusy, setVoicePreviewBusy] = useState(false);
+  const [voicePreviewPlaying, setVoicePreviewPlaying] = useState(false);
+  const [voicePreviewError, setVoicePreviewError] = useState('');
+  const voicePreviewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const voicePreviewCacheRef = useRef<Record<string, string>>({});
+  const audioMode = data.kind === 'audio'
+    ? data.audioMode || 'voice'
+    : data.kind === 'music' ? 'music' : 'voice';
+  const isVoiceMode = audioMode === 'voice';
+  const isMusicMode = audioMode === 'music';
+  useEffect(() => {
+    if (!isVoiceMode) return;
+    let alive = true;
+    Promise.all([
+      api.get('/creative-resources', { params: { type: 'character', page: 1, pageSize: 50 } }),
+      ttsApi.voices(),
+    ]).then(([characterResult, catalogs]) => {
+      if (!alive) return;
+      const list = (characterResult as unknown as {
+        list?: Array<{
+          id: string;
+          name: string;
+          coverUrl?: string;
+          category?: string;
+          description?: string;
+          config?: { voice?: string; voiceProfile?: WorkflowNodeData['voiceProfile'] };
+        }>;
+      }).list || [];
+      setCharacterOptions(list.map((item) => ({
+        id: String(item.id),
+        name: item.name,
+        coverUrl: item.coverUrl,
+        category: item.category,
+        description: item.description,
+        voice: item.config?.voice,
+        voiceProfile: item.config?.voiceProfile,
+      })));
+      setVoiceProviders(catalogs || []);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [isVoiceMode]);
   const modelOptions = useProviderModelOptions(
-    data.kind === 'music' ? ['music'] : ['tts'],
-    data.kind === 'music' ? musicModels : voiceModels,
+    isMusicMode ? ['music'] : ['tts'],
+    isMusicMode ? musicModels : voiceModels,
   );
-  const defaultModel = data.kind === 'music' ? '商业音乐生成模型' : '自然口播配音模型';
+  const modelValue = useSyncedModel(data.model, modelOptions, onChange);
+  const activeModel = modelOptions.find((option) => modelValueOf(option) === modelValue);
+  const currentCharacter = characterOptions.find((item) => item.id === String(data.characterResourceId || ''));
+  const availableProviderVoices = voiceProviders.filter((provider) => (
+    !activeModel?.providerId || provider.providerId === activeModel.providerId
+  ));
+  const selectedVoiceProfile = data.voiceProfile
+    || currentCharacter?.voiceProfile
+    || (currentCharacter?.voice ? {
+      providerId: '',
+      provider: 'Edge TTS',
+      resourceId: '',
+      speakerId: currentCharacter.voice,
+      displayName: currentCharacter.voice,
+      status: 'ready' as const,
+      origin: 'preset' as const,
+    } : undefined);
+  const selectedVoiceProvider = voiceProviders.find((provider) => provider.providerId === selectedVoiceProfile?.providerId);
+  const selectedVoiceOption = selectedVoiceProvider?.voices.find((voice) => voice.speakerId === selectedVoiceProfile?.speakerId);
+  const selectedVoiceKey = selectedVoiceProfile
+    ? `${selectedVoiceProfile.providerId}:${selectedVoiceProfile.speakerId}`
+    : '';
+  const selectedVoiceMeta = selectedVoiceOption?.meta
+    || (selectedVoiceProfile?.origin === 'clone' ? '复刻音色' : selectedVoiceProfile?.origin === 'design' ? '设计音色' : '预设音色');
+  const sampleRateOptions = ensureCurrent(
+    paramOptions(activeModel, 'sampleRate', ['24k', '44.1k', '48k']),
+    String(data.audioSampleRate || '24k'),
+  );
+  const audioFormatOptions = ensureCurrent(
+    paramOptions(activeModel, 'format', ['wav', 'mp3']),
+    String(data.audioFormat || 'wav'),
+  );
+  const musicStyleOptions = ensureCurrent(
+    paramOptions(activeModel, 'musicStyle', ['轻快广告', '电影氛围', '电子节奏', '舒缓钢琴']),
+    String(data.musicStyle || '轻快广告'),
+  );
+  const hasVoice = Boolean(data.voiceProfile || data.voice || currentCharacter?.voiceProfile || currentCharacter?.voice);
+  const canRun = Boolean((data.prompt || '').trim() && (isMusicMode || hasVoice));
+  const parameterGroups: ParameterGroup[] = isMusicMode
+    ? [
+        { label: '音乐时长', value: String(data.durationSeconds || 30), options: ['15', '30', '60'].map(value => ({ value, label: `${value} 秒` })), onChange: value => onChange({ durationSeconds: numberValue(value, 30) }) },
+        { label: '音乐风格', value: String(data.musicStyle || '轻快广告'), options: musicStyleOptions.map(value => ({ value, label: value })), onChange: musicStyle => onChange({ musicStyle }) },
+      ]
+    : [
+        { label: '语言', value: data.language || '中文', options: ['中文', 'English'].map(value => ({ value, label: value })), onChange: language => onChange({ language }) },
+        { label: '采样率', value: String(data.audioSampleRate || '24k'), options: sampleRateOptions.map(value => ({ value, label: value })), onChange: audioSampleRate => onChange({ audioSampleRate }) },
+        { label: '输出格式', value: String(data.audioFormat || 'wav'), options: audioFormatOptions.map(value => ({ value, label: value })), onChange: audioFormat => onChange({ audioFormat }) },
+      ];
+
+  useEffect(() => {
+    voicePreviewAudioRef.current?.pause();
+    voicePreviewAudioRef.current = null;
+    setVoicePreviewPlaying(false);
+    setVoicePreviewBusy(false);
+    setVoicePreviewError('');
+  }, [selectedVoiceKey]);
+
+  useEffect(() => () => {
+    voicePreviewAudioRef.current?.pause();
+  }, []);
+
+  const previewSelectedVoice = async () => {
+    if (!selectedVoiceProfile || voicePreviewBusy) return;
+    if (voicePreviewAudioRef.current && !voicePreviewAudioRef.current.paused) {
+      voicePreviewAudioRef.current.pause();
+      return;
+    }
+    setVoicePreviewBusy(true);
+    setVoicePreviewError('');
+    try {
+      let url = voicePreviewCacheRef.current[selectedVoiceKey];
+      if (!url) {
+        const sample = (data.prompt || '').trim().slice(0, 48) || '你好，这是当前音色的试听效果。';
+        if (currentCharacter?.voiceProfile) {
+          const result = await ttsApi.previewCharacterVoice(currentCharacter.id, sample);
+          url = result.assetUrl;
+        } else if (currentCharacter?.voice) {
+          const result = await ttsApi.previewEdgeVoice(currentCharacter.voice, sample);
+          url = result.url;
+        } else {
+          const result = await ttsApi.previewVoice(selectedVoiceProfile, sample);
+          url = result.assetUrl;
+        }
+        if (!url) throw new Error('empty voice preview');
+        voicePreviewCacheRef.current[selectedVoiceKey] = url;
+      }
+      const audio = new Audio(url);
+      voicePreviewAudioRef.current?.pause();
+      voicePreviewAudioRef.current = audio;
+      audio.addEventListener('play', () => setVoicePreviewPlaying(true));
+      audio.addEventListener('pause', () => setVoicePreviewPlaying(false));
+      audio.addEventListener('ended', () => setVoicePreviewPlaying(false));
+      await audio.play();
+    } catch {
+      setVoicePreviewPlaying(false);
+      setVoicePreviewError('试听生成失败，请检查 TTS Provider');
+    } finally {
+      setVoicePreviewBusy(false);
+    }
+  };
 
   return <div className={`workflow-native-editor workflow-audio-editor nodrag nowheel${expanded ? ' is-expanded' : ''}`}>
     <EditorExpandButton expanded={expanded} onClick={() => setExpanded(value => !value)} />
-    <ReferenceStrip data={data} audio onChange={onChange} onStartCanvasSelection={onStartCanvasSelection} />
+    {data.kind === 'audio' ? <div className="workflow-audio-mode-row">
+      <div className="workflow-audio-mode-switch" role="tablist" aria-label="音频生成模式">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isVoiceMode}
+          className={isVoiceMode ? 'is-active' : ''}
+          onClick={() => onChange({ audioMode: 'voice', title: '旁白配音', model: undefined })}
+        >
+          <CanvasIcon name="AudioOutlined" />旁白 / 配音
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={isMusicMode}
+          className={isMusicMode ? 'is-active' : ''}
+          onClick={() => onChange({ audioMode: 'music', title: '背景音乐', model: undefined })}
+        >
+          <CanvasIcon name="SoundOutlined" />背景音乐
+        </button>
+      </div>
+    </div> : null}
+    {isVoiceMode ? <div className="workflow-audio-resource-row">
+      <div className="workflow-audio-resource-field is-role">
+        <span>关联角色</span>
+        <button
+          type="button"
+          className={`workflow-role-resource-trigger${currentCharacter ? ' has-resource' : ''}`}
+          aria-label="选择关联角色"
+          onClick={() => setRolePickerOpen(true)}
+        >
+          <span className="workflow-role-resource-thumb">
+            {currentCharacter?.coverUrl
+              ? <img src={currentCharacter.coverUrl} alt={currentCharacter.name} />
+              : <CanvasIcon name="UserOutlined" />}
+          </span>
+          <span className="workflow-role-resource-copy">
+            <strong>{currentCharacter?.name || '不选择角色'}</strong>
+            <small>{currentCharacter
+              ? currentCharacter.voiceProfile || currentCharacter.voice ? '角色音色可复用' : '角色暂无音色'
+              : '使用独立音色'}</small>
+          </span>
+          <CanvasIcon name="DownOutlined" />
+        </button>
+      </div>
+      <div className="workflow-audio-resource-field is-voice">
+        <span>音色</span>
+        <div className={`workflow-voice-resource${selectedVoiceProfile ? '' : ' is-missing'}`}>
+          <button
+            type="button"
+            className="workflow-voice-resource-main"
+            aria-label="选择配音音色"
+            onClick={() => setVoicePickerOpen(true)}
+          >
+            <span className="workflow-voice-resource-thumb">
+              {currentCharacter?.coverUrl
+                ? <img src={currentCharacter.coverUrl} alt="" />
+                : <span className="workflow-voice-thumb-wave" aria-hidden="true">
+                    {Array.from({ length: 5 }, (_, index) => <i key={index} />)}
+                  </span>}
+              {voicePreviewPlaying ? <i /> : null}
+            </span>
+            <span className="workflow-voice-resource-copy">
+              <strong>{selectedVoiceProfile?.displayName || (currentCharacter?.voice ? currentCharacter.voice : '选择音色')}</strong>
+              <small className={voicePreviewError ? 'is-error' : ''}>{voicePreviewError || (selectedVoiceProfile
+                ? `${selectedVoiceProfile.provider || selectedVoiceProvider?.providerName || 'TTS'} · ${selectedVoiceMeta}`
+                : currentCharacter ? '该角色尚未配置音色' : `${availableProviderVoices.length} 个预设音色可选`)}</small>
+            </span>
+            <CanvasIcon name="DownOutlined" />
+          </button>
+          <button
+            type="button"
+            className={`workflow-voice-resource-preview${voicePreviewPlaying ? ' is-playing' : ''}`}
+            aria-label={voicePreviewPlaying ? '暂停音色试听' : '试听当前音色'}
+            disabled={!selectedVoiceProfile || voicePreviewBusy}
+            onClick={() => { void previewSelectedVoice(); }}
+          >
+            {voicePreviewBusy
+              ? <CanvasIcon name="LoadingOutlined" spin />
+              : <CanvasIcon name={voicePreviewPlaying ? 'Pause' : 'PlayCircleFilled'} />}
+          </button>
+        </div>
+      </div>
+      <div className="workflow-audio-resource-field is-reference">
+        <span>参考</span>
+        <ReferenceStrip nodeId={nodeId} data={data} audio onChange={onChange} onStartCanvasSelection={onStartCanvasSelection} />
+      </div>
+    </div> : null}
+    {rolePickerOpen ? <CharacterPickerDialog
+      characters={characterOptions}
+      selectedId={String(data.characterResourceId || '')}
+      onClose={() => setRolePickerOpen(false)}
+      onConfirm={(character) => onChange({
+        characterResourceId: character?.id || '',
+        voice: character ? undefined : '',
+        voiceProfile: character ? undefined : undefined,
+      })}
+    /> : null}
+    {voicePickerOpen ? <VoicePickerDialog
+      catalogs={availableProviderVoices}
+      selectedProfile={selectedVoiceProfile}
+      sampleText={data.prompt}
+      onClose={() => setVoicePickerOpen(false)}
+      onConfirm={(voiceProfile) => onChange({
+        characterResourceId: '',
+        voice: voiceProfile.speakerId,
+        voiceProfile,
+      })}
+    /> : null}
     <textarea
       aria-label="音频生成指令"
       value={data.prompt || ''}
       maxLength={2000}
-      placeholder="描述你想要的音频效果，可引用上游脚本或音频…"
+      placeholder={isMusicMode ? '描述音乐风格、节奏、情绪和乐器…' : '输入旁白文案，或连接上游脚本文本…'}
       onChange={(event) => onChange({ prompt: event.target.value })}
     />
     <footer className="workflow-native-toolbar">
-      <ModelSelector ariaLabel="音频模型" icon={<CanvasIcon name="SoundOutlined" />} value={data.model || modelOptions[0]?.name || defaultModel} options={modelOptions} onChange={model => onChange({ model })} />
+      <ModelSelector ariaLabel="音频模型" icon={<CanvasIcon name="SoundOutlined" />} value={modelValue} options={modelOptions} onChange={model => onChange({ model })} />
       <i />
-      <ParameterSelector ariaLabel="音频参数" summary={`${data.language || '中文'} · ${data.audioSampleRate || '24k'} · ${data.audioFormat || 'wav'}`} groups={[
-        { label: '语言', value: data.language || '中文', options: ['中文', 'English'].map(value => ({ value, label: value })), onChange: language => onChange({ language }) },
-        { label: '采样率', value: data.audioSampleRate || '24k', options: ['24k', '44.1k', '48k'].map(value => ({ value, label: value })), onChange: audioSampleRate => onChange({ audioSampleRate }) },
-        { label: '输出格式', value: data.audioFormat || 'wav', options: ['wav', 'mp3'].map(value => ({ value, label: value })), onChange: audioFormat => onChange({ audioFormat }) },
-      ]} />
+      <ParameterSelector
+        ariaLabel="音频参数"
+        summary={isMusicMode
+          ? `${data.durationSeconds || 30}秒 · ${data.musicStyle || '轻快广告'}`
+          : `${data.language || '中文'} · ${data.audioSampleRate || '24k'} · ${data.audioFormat || 'wav'}`}
+        groups={parameterGroups}
+      />
       <span className="workflow-toolbar-spacer" />
       <NodeAdvancedSettings data={data} onChange={onChange} />
       <span className="workflow-character-count">{(data.prompt || '').length}/2000</span>
       <span className="workflow-editor-credit" title="演示估算"><CanvasIcon name="ThunderboltOutlined" />1</span>
-      <button type="button" className="workflow-editor-run" aria-label="生成音频" disabled={isBusy || !(data.prompt || '').trim()} onClick={onRun}>{isBusy ? <CanvasIcon name="LoadingOutlined" spin /> : <CanvasIcon name="ArrowUpOutlined" />}</button>
+      <button type="button" className="workflow-editor-run" aria-label={isMusicMode ? '生成音乐' : '生成配音'} disabled={isBusy || !canRun} onClick={onRun}>{isBusy ? <CanvasIcon name="LoadingOutlined" spin /> : <CanvasIcon name="ArrowUpOutlined" />}</button>
     </footer>
   </div>;
 };
 
+const formatMediaTime = (value: number) => {
+  if (!Number.isFinite(value) || value < 0) return '0:00';
+  const minutes = Math.floor(value / 60);
+  const seconds = Math.floor(value % 60);
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+};
+
+const resolveMediaPreviewUrl = (url: string) => {
+  if (/^https?:\/\/(?:localhost|127\.0\.0\.1):8080\/uploads\//i.test(url)) {
+    return new URL(url).pathname + new URL(url).search;
+  }
+  if (url.startsWith('/uploads/')) return url;
+  return url;
+};
+
+const stopNodeInteraction = (event: React.SyntheticEvent) => {
+  event.stopPropagation();
+};
+
+const AudioNodePreview = ({ url, title, music }: { url: string; title: string; music: boolean }) => {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setDuration(0);
+    setCurrentTime(0);
+    setPlaying(false);
+    setError('');
+  }, [url]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return undefined;
+    const syncDuration = () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
+    };
+    syncDuration();
+    const frame = window.requestAnimationFrame(syncDuration);
+    audio.addEventListener('loadedmetadata', syncDuration);
+    audio.addEventListener('durationchange', syncDuration);
+    audio.addEventListener('canplay', syncDuration);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      audio.removeEventListener('loadedmetadata', syncDuration);
+      audio.removeEventListener('durationchange', syncDuration);
+      audio.removeEventListener('canplay', syncDuration);
+    };
+  }, [url]);
+
+  const togglePlayback = async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    try {
+      if (audio.paused) {
+        if (audio.ended || audio.currentTime >= audio.duration - 0.08) {
+          audio.currentTime = 0;
+          setCurrentTime(0);
+        }
+        await audio.play();
+      }
+      else audio.pause();
+    } catch {
+      setError('音频暂时无法播放');
+    }
+  };
+
+  const seek = (value: string) => {
+    const next = Number(value);
+    if (!Number.isFinite(next) || !audioRef.current) return;
+    audioRef.current.currentTime = next;
+    setCurrentTime(next);
+  };
+
+  return (
+    <div
+      className={`workflow-compact-audio-preview nodrag nopan nowheel${playing ? ' is-playing' : ''}`}
+      aria-label={`${title}试听`}
+      onClick={stopNodeInteraction}
+      onPointerDown={stopNodeInteraction}
+    >
+      <audio
+        ref={audioRef}
+        src={url}
+        preload="auto"
+        onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+        onDurationChange={(event) => setDuration(event.currentTarget.duration)}
+        onLoadedData={(event) => setDuration(event.currentTarget.duration)}
+        onCanPlay={(event) => setDuration(event.currentTarget.duration)}
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => {
+          setCurrentTime(0);
+          setPlaying(false);
+        }}
+        onError={() => setError('音频暂时无法播放')}
+      />
+      <div className="workflow-audio-preview-topline">
+        <span className={`workflow-audio-preview-icon${music ? ' is-music' : ''}`}>
+          <CanvasIcon name={music ? 'SoundOutlined' : 'AudioOutlined'} />
+        </span>
+        <span className="workflow-audio-preview-copy">
+          <strong>{music ? '背景音乐' : '旁白配音'}</strong>
+          <small>{music ? 'MUSIC TRACK' : 'VOICE TRACK'}</small>
+        </span>
+        <span className="workflow-audio-preview-duration">{formatMediaTime(duration)}</span>
+      </div>
+      <div className="workflow-audio-preview-controls">
+        <button
+          type="button"
+          onClick={(event) => {
+            stopNodeInteraction(event);
+            void togglePlayback();
+          }}
+          aria-label={playing ? '暂停音频' : '播放音频'}
+        >
+          <CanvasIcon name={playing ? 'Pause' : 'PlayCircleFilled'} />
+        </button>
+        <div className="workflow-audio-preview-track">
+          <div className="workflow-audio-preview-wave" aria-hidden="true">
+            {Array.from({ length: 18 }, (_, index) => <i key={index} />)}
+          </div>
+          <progress
+            aria-hidden="true"
+            value={Math.min(currentTime, duration || 0)}
+            max={Math.max(duration, 0.01)}
+          />
+          <input
+            aria-label="音频播放进度"
+            type="range"
+            min={0}
+            max={Math.max(duration, 0.01)}
+            step={0.01}
+            value={Math.min(currentTime, duration || 0)}
+            onClick={stopNodeInteraction}
+            onPointerDown={stopNodeInteraction}
+            onChange={(event) => seek(event.target.value)}
+          />
+          <span>{formatMediaTime(currentTime)} / {formatMediaTime(duration)}</span>
+        </div>
+      </div>
+      <span className="workflow-audio-preview-state">{error || (duration ? 'READY' : 'LOADING')}</span>
+    </div>
+  );
+};
+
+const VideoNodePreview = ({ url, title, poster }: { url: string; title: string; poster?: string }) => {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [duration, setDuration] = useState(0);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    setDuration(0);
+    setCurrentTime(0);
+    setPlaying(false);
+    setError('');
+  }, [url]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return undefined;
+    const syncDuration = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) setDuration(video.duration);
+    };
+    syncDuration();
+    const frame = window.requestAnimationFrame(syncDuration);
+    video.addEventListener('loadedmetadata', syncDuration);
+    video.addEventListener('durationchange', syncDuration);
+    video.addEventListener('canplay', syncDuration);
+    return () => {
+      window.cancelAnimationFrame(frame);
+      video.removeEventListener('loadedmetadata', syncDuration);
+      video.removeEventListener('durationchange', syncDuration);
+      video.removeEventListener('canplay', syncDuration);
+    };
+  }, [url]);
+
+  const togglePlayback = async () => {
+    const video = videoRef.current;
+    if (!video) return;
+    try {
+      if (video.paused) {
+        if (video.ended || video.currentTime >= video.duration - 0.08) {
+          video.currentTime = 0;
+          setCurrentTime(0);
+        }
+        await video.play();
+      }
+      else video.pause();
+    } catch {
+      setError('视频暂时无法播放');
+    }
+  };
+
+  return (
+    <div className={`workflow-video-preview nowheel${playing ? ' is-playing' : ''}`}>
+      <video
+        className="nodrag nopan"
+        ref={videoRef}
+        src={url}
+        poster={poster}
+        controls
+        playsInline
+        preload="auto"
+        aria-label={`${title}预览`}
+        onLoadedMetadata={(event) => {
+          const nextDuration = event.currentTarget.duration;
+          setDuration(nextDuration);
+          if (Number.isFinite(nextDuration) && nextDuration > 0) {
+            const firstFrame = Math.min(0.08, nextDuration / 10);
+            event.currentTarget.currentTime = firstFrame;
+            setCurrentTime(firstFrame);
+          }
+        }}
+        onDurationChange={(event) => setDuration(event.currentTarget.duration)}
+        onLoadedData={(event) => setDuration(event.currentTarget.duration)}
+        onCanPlay={(event) => setDuration(event.currentTarget.duration)}
+        onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+        onEnded={() => setPlaying(false)}
+        onError={() => setError('视频暂时无法播放')}
+      />
+      {!playing ? <button type="button" className="workflow-video-play-overlay" aria-label="播放视频" onClick={(event) => {
+        stopNodeInteraction(event);
+        void togglePlayback();
+      }}>
+        <CanvasIcon name="PlayCircleFilled" />
+      </button> : null}
+      <span className="workflow-video-duration">
+        {error || `${formatMediaTime(currentTime)} / ${formatMediaTime(duration)}`}
+      </span>
+    </div>
+  );
+};
+
 const CompactNodePreview = ({ data }: { data: WorkflowNodeData }) => {
   const previewUrl = data.outputUrl || data.assetUrl;
-
+  const playablePreviewUrl = previewUrl ? resolveMediaPreviewUrl(previewUrl) : '';
   if (data.assetUrl && visualResourceKinds.has(data.kind)) {
     return (
       <div className="workflow-compact-media is-resource-image">
@@ -645,8 +1568,15 @@ const CompactNodePreview = ({ data }: { data: WorkflowNodeData }) => {
     );
   }
 
-  if (mediaKinds.has(data.kind)) {
-    const isVideo = data.kind === 'video' || data.kind === 'batchMaterial';
+  if (mediaKinds.has(data.kind) || data.kind === 'editor' || data.kind === 'export') {
+    const isVideo = data.kind === 'video'
+      || data.kind === 'batchMaterial'
+      || data.kind === 'editor'
+      || data.kind === 'export'
+      || /\.(mp4|mov|webm)(?:[?#]|$)/i.test(previewUrl || '');
+    if (previewUrl && isVideo) {
+      return <VideoNodePreview url={playablePreviewUrl} title={data.title} poster={data.assetUrl ? resolveMediaPreviewUrl(data.assetUrl) : undefined} />;
+    }
     return (
       <div className={`workflow-compact-media${isVideo ? ' is-video' : ''}`}>
         {previewUrl ? (
@@ -660,7 +1590,7 @@ const CompactNodePreview = ({ data }: { data: WorkflowNodeData }) => {
 
   if (data.kind === 'text') {
     return (
-      <div className={`workflow-compact-text is-output${data.outputText ? ' has-output' : ' is-empty'}`}>
+      <div className={`workflow-compact-text is-output nowheel${data.outputText ? ' has-output' : ' is-empty'}`}>
         {data.outputText ? (
           <p>{data.outputText}</p>
         ) : (
@@ -674,18 +1604,26 @@ const CompactNodePreview = ({ data }: { data: WorkflowNodeData }) => {
   }
 
   if (data.kind === 'scriptGenerator' || data.kind === 'prompt' || data.kind === 'storyboard' || data.kind === 'note') {
+    // 执行结果优先于输入内容展示，脚本类节点跑完就能直接看到生成结果
+    const generated = typeof data.outputText === 'string' && data.outputText.trim() ? data.outputText : '';
+    const content = generated || data.prompt || (data.kind === 'storyboard' ? '暂无脚本内容' : '点击节点输入内容');
     return (
-      <div className={`workflow-compact-text${data.kind === 'storyboard' ? ' is-resource' : ''}`}>
-        <p>{data.prompt || (data.kind === 'storyboard' ? '暂无脚本内容' : '点击节点输入内容')}</p>
+      <div className={`workflow-compact-text nowheel${data.kind === 'storyboard' ? ' is-resource' : ''}${generated ? ' has-output is-result' : ''}`}>
+        <p>{content}</p>
       </div>
     );
   }
 
-  if (data.kind === 'music' || data.kind === 'voice') {
+  if (data.kind === 'audio' || data.kind === 'music' || data.kind === 'voice') {
+    const compactMusicMode = data.kind === 'music' || data.audioMode === 'music';
     return (
       <div className="workflow-compact-audio">
-        {data.kind === 'music' ? <CanvasIcon name="SoundOutlined" /> : <CanvasIcon name="AudioOutlined" />}
-        {previewUrl ? <audio className="nodrag nowheel" aria-label={`${data.title}试听`} src={previewUrl} controls preload="metadata" /> : <small>生成音频后可在这里试听</small>}
+        {previewUrl
+          ? <AudioNodePreview url={playablePreviewUrl} title={data.title} music={compactMusicMode} />
+          : <>
+              {compactMusicMode ? <CanvasIcon name="SoundOutlined" /> : <CanvasIcon name="AudioOutlined" />}
+              <small>生成音频后可在这里试听</small>
+            </>}
       </div>
     );
   }
@@ -695,7 +1633,7 @@ const CompactNodePreview = ({ data }: { data: WorkflowNodeData }) => {
       <span className={`workflow-node-hero kind-${data.kind}`}>{nodeIcons[data.kind]}</span>
       <div>
         <strong>{nodeMetric(data)}</strong>
-        <small>{data.model || data.skillCode || data.description}</small>
+        <small>{formatModelLabel(data.model) || data.skillCode || data.description}</small>
       </div>
     </div>
   );
@@ -703,10 +1641,10 @@ const CompactNodePreview = ({ data }: { data: WorkflowNodeData }) => {
 
 const SelectionEditor = (props: EditorBodyProps) => {
   const { kind } = props.data;
-  if (kind === 'text') return <TextEditorBody {...props} />;
+  if (kind === 'text' || kind === 'scriptGenerator' || kind === 'prompt' || kind === 'storyboard' || kind === 'note') return <TextEditorBody {...props} />;
   if (kind === 'image') return <ImageEditorBody {...props} />;
   if (kind === 'video') return <VideoEditorBody {...props} />;
-  if (kind === 'music' || kind === 'voice') return <AudioEditorBody {...props} />;
+  if (kind === 'audio' || kind === 'music' || kind === 'voice') return <AudioEditorBody {...props} />;
   return null;
 };
 
@@ -724,6 +1662,7 @@ export const WorkflowNodeSelectionEditor = memo(({ id, data, onStartCanvasSelect
   return (
     <div className="workflow-selection-editor">
       <SelectionEditor
+        nodeId={id}
         data={data}
         isBusy={isBusy}
         onChange={(patch) => updateNodeData(id, patch)}
@@ -799,7 +1738,12 @@ const WorkflowNodeCard = memo(({ id, data, selected }: NodeProps<WorkflowNode>) 
                 if (isCreativeResourceType(data.kind)) openCreativeLibrary(data.kind, { nodeId: id });
               }}><CanvasIcon name="AppstoreOutlined" />{isCharacterImage ? '更换此图' : data.creativeResourceId ? `更换${creativeResourceLabels[data.kind]}` : `打开${creativeResourceLabels[data.kind]}库`}</button>
             </div>
+          ) : data.kind === 'scriptGenerator' ? (
+            <ScriptNodeBody data={data} nodeId={id} selected={selected} />
           ) : <CompactNodePreview data={data} />}
+          {data.status === 'failed' && data.errorMessage ? (
+            <p className="workflow-node-error" title={String(data.errorMessage)}>{String(data.errorMessage)}</p>
+          ) : null}
           {data.canvasPickState === 'selected' ? (
             <span className="workflow-node-pick-overlay"><CanvasIcon name="CheckOutlined" />取消选择</span>
           ) : data.canvasPickState === 'eligible' ? (

@@ -25,10 +25,28 @@ export interface ProviderListParams {
   status?: string;
 }
 
+export interface DiscoveredModel {
+  modelKey: string;
+  suggestedModality: string;
+}
+
+export interface ModelDiscoverResult {
+  supported: boolean;
+  sourceUrl?: string;
+  message?: string;
+  models: DiscoveredModel[];
+}
+
 export const providerApi = {
   getList: (params?: ProviderListParams): Promise<PageResult<Provider>> => api.get('/providers', { params }),
   getById: (id: string): Promise<Provider> => api.get(`/providers/${id}`),
   create: (data: Partial<Provider>): Promise<Provider> => api.post('/providers', data),
   update: (id: string, data: Partial<Provider>): Promise<Provider> => api.put(`/providers/${id}`, data),
   delete: (id: string): Promise<void> => api.delete(`/providers/${id}`),
+  discoverModels: (data: {
+    providerId?: string;
+    endpointUrl?: string;
+    platform?: string;
+    apiKey?: string;
+  }): Promise<ModelDiscoverResult> => api.post('/providers/discover-models', data),
 };

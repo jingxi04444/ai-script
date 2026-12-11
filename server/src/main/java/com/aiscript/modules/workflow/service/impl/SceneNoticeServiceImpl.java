@@ -16,14 +16,14 @@ import com.aiscript.modules.workflow.vo.SceneNoticeVO;
 import com.aiscript.security.LoginUser;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
+import java.util.Set;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -32,6 +32,10 @@ import org.springframework.util.StringUtils;
 
 @Service
 public class SceneNoticeServiceImpl implements SceneNoticeService {
+    private static final int MAX_SCENES = 20;
+    private static final int MAX_PLANNED_SCRIPTS = 100;
+    private static final int MAX_IMAGE_URL_LENGTH = 2_000_000;
+
     private final AiSceneNoticePlanMapper mapper;
     private final BriefService briefService;
     private final ScriptService scriptService;
@@ -88,108 +92,146 @@ public class SceneNoticeServiceImpl implements SceneNoticeService {
         return toVO(saved);
     }
 
+    /**
+     * Builds a shooting notice from explicitly selected scripts. A scene owns a planned
+     * script quota, and every selected script may belong to only one scene.
+     */
     private Map<String, Object> buildPlan(Integer projectId, SceneNoticeSaveDTO dto) {
-        if (dto == null || dto.getPerSceneCap() == null || dto.getPerSceneCap() < 1 || dto.getPerSceneCap() > 100)
-            throw new BusinessException("单场景单型号上限须为 1–100 条");
-        if (dto.getSceneCount() == null || dto.getSceneCount() < 1 || dto.getSceneCount() > 20)
-            throw new BusinessException("场景数量须为 1–20 个");
-        if (dto.getScenes() != null && dto.getScenes().size() > 20) throw new BusinessException("场景数量超过上限");
-        Map<String, Integer> imageCounts = dto.getAiImageCounts() == null ? Map.of() : dto.getAiImageCounts();
-        if (imageCounts.size() > 2000 || imageCounts.values().stream().anyMatch(value -> value == null || value < 0 || value > 10000))
-            throw new BusinessException("AI 生图张数须为 0–10000 的整数");
-        Map<String, String> notes = dto.getRowNotes() == null ? Map.of() : dto.getRowNotes();
-        if (notes.size() > 2000 || notes.values().stream().anyMatch(value -> value != null && value.length() > 2000))
-            throw new BusinessException("通告表备注过长");
+        if (dto == null || dto.getScenes() == null || dto.getScenes().isEmpty()) {
+            throw new BusinessException("请至少设置一个场景");
+        }
+        if (dto.getScenes().size() > MAX_SCENES) {
+            throw new BusinessException("最多支持 " + MAX_SCENES + " 个场景");
+        }
 
         List<BriefVO> briefs = briefService.list(projectId);
         List<ScriptVO> scripts = scriptService.list(projectId);
-        Map<String, Integer> scriptCounts = new HashMap<>();
-        scripts.forEach(script -> scriptCounts.merge(String.valueOf(script.getBriefId()), 1, Integer::sum));
-        List<Map<String, Object>> models = new ArrayList<>();
+        Map<String, ScriptVO> scriptsById = new HashMap<>();
+        for (ScriptVO script : scripts) {
+            if (StringUtils.hasText(script.getId())) scriptsById.put(script.getId(), script);
+        }
+        Map<String, BriefVO> briefsById = new HashMap<>();
         for (BriefVO brief : briefs) {
-            String name = StringUtils.hasText(brief.getProductModel()) ? brief.getProductModel().trim()
-                : StringUtils.hasText(brief.getProductName()) ? brief.getProductName().trim() : brief.getName();
-            String productName = StringUtils.hasText(brief.getProductName()) ? brief.getProductName().trim() : name;
-            int count = scriptCounts.getOrDefault(brief.getId(), 0);
-            models.add(model("brief-" + brief.getId(), name, productName, brief.getId(), count));
+            if (StringUtils.hasText(brief.getId())) briefsById.put(brief.getId(), brief);
         }
-        int unlinked = scripts.size() - briefs.stream().mapToInt(brief -> scriptCounts.getOrDefault(brief.getId(), 0)).sum();
-        if (unlinked > 0) models.add(model("unlinked-scripts", "未关联型号", "未关联 Brief 的脚本", "", unlinked));
-        List<SceneNoticeSaveDTO.ManualModelDTO> manual = dto.getManualModels() == null ? List.of() : dto.getManualModels();
-        if (manual.size() > 30) throw new BusinessException("临时产品最多 30 个");
-        for (SceneNoticeSaveDTO.ManualModelDTO item : manual) {
-            if (item == null || !StringUtils.hasText(item.getId())
-                || !(item.getId().startsWith("manual-") || item.getId().startsWith("model-"))
-                || !StringUtils.hasText(item.getName()) || item.getName().length() > 120
-                || item.getTargetCount() == null || item.getTargetCount() < 0 || item.getTargetCount() > 10000)
-                throw new BusinessException("临时产品名称或脚本数量无效");
-            models.add(model(item.getId(), item.getName().trim(), item.getName().trim(), "", item.getTargetCount()));
-        }
-        if (models.size() > 50 || models.stream().map(model -> model.get("id")).distinct().count() != models.size())
-            throw new BusinessException("产品型号过多或标识重复，最多支持 50 个型号");
-        if (models.isEmpty()) throw new BusinessException("当前项目尚无产品 Brief 或临时产品");
-        int sceneCount = dto.getSceneCount();
-        int cap = dto.getPerSceneCap();
-        int minimumScenes = models.stream().mapToInt(model -> ((int) model.get("targetCount") + cap - 1) / cap).max().orElse(0);
-        if (sceneCount < minimumScenes) throw new BusinessException("按每场每型号最多 " + cap + " 条，至少需要 " + minimumScenes + " 个场景");
-        int[] totals = new int[sceneCount];
-        Map<String, int[]> allocations = new LinkedHashMap<>();
-        for (Map<String, Object> model : models) {
-            int target = (int) model.get("targetCount");
-            int[] counts = new int[sceneCount];
-            for (int index = 0; index < sceneCount; index++) { counts[index] = target / sceneCount; totals[index] += counts[index]; }
-            for (int extra = 0; extra < target % sceneCount; extra++) {
-                int best = 0;
-                for (int index = 1; index < sceneCount; index++) if (totals[index] < totals[best]) best = index;
-                counts[best]++; totals[best]++;
-            }
-            allocations.put((String) model.get("id"), counts);
-        }
+
+        Set<String> assignedScriptIds = new HashSet<>();
         List<Map<String, Object>> scenes = new ArrayList<>();
-        int totalImages = 0;
-        for (int index = 0; index < sceneCount; index++) {
-            SceneNoticeSaveDTO.SceneSettingDTO setting = dto.getScenes() != null && index < dto.getScenes().size() ? dto.getScenes().get(index) : null;
-            String sceneName = setting != null && StringUtils.hasText(setting.getName()) ? setting.getName().trim() : "场景 " + (index + 1);
-            if (sceneName.length() > 120) throw new BusinessException("场景名称过长");
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int totalPlanned = 0;
+        int totalSelected = 0;
+
+        for (int index = 0; index < dto.getScenes().size(); index++) {
+            SceneNoticeSaveDTO.SceneSettingDTO setting = dto.getScenes().get(index);
+            if (setting == null) throw new BusinessException("场景配置不能为空");
+
+            String name = StringUtils.hasText(setting.getName()) ? setting.getName().trim() : "场景 " + (index + 1);
+            if (name.length() > 120) throw new BusinessException("场景名称不能超过 120 个字");
+
+            Integer plannedValue = setting.getPlannedScriptCount();
+            if (plannedValue == null || plannedValue < 1 || plannedValue > MAX_PLANNED_SCRIPTS) {
+                throw new BusinessException("每个场景的计划脚本数须为 1–" + MAX_PLANNED_SCRIPTS + " 条");
+            }
+            int planned = plannedValue;
+
+            List<String> requestedIds = setting.getScriptIds() == null ? List.of() : setting.getScriptIds();
+            if (requestedIds.size() > planned) {
+                throw new BusinessException("「" + name + "」已选脚本超过计划数量");
+            }
+
+            String imageUrl = setting.getImageUrl() == null ? "" : setting.getImageUrl().trim();
+            if (imageUrl.length() > MAX_IMAGE_URL_LENGTH) throw new BusinessException("场景图片地址过长");
+            String note = setting.getNote() == null ? "" : setting.getNote().trim();
+            if (note.length() > 2000) throw new BusinessException("场景备注不能超过 2000 个字");
+
             List<Map<String, Object>> assignments = new ArrayList<>();
-            for (Map<String, Object> model : models) {
-                String key = "S" + (index + 1) + "-" + model.get("id");
-                int count = Objects.requireNonNull(allocations.get(model.get("id")))[index];
-                int images = imageCounts.getOrDefault(key, Math.max(1, count));
-                totalImages += images;
-                Map<String, Object> assignment = new LinkedHashMap<>(model);
-                assignment.put("count", count);
-                assignment.put("aiImageCount", images);
-                assignment.put("note", notes.getOrDefault(key, ""));
-                assignment.put("productAssetKey", key);
+            Map<String, Map<String, Object>> models = new LinkedHashMap<>();
+            Set<String> sceneScriptIds = new HashSet<>();
+
+            for (String scriptId : requestedIds) {
+                if (!StringUtils.hasText(scriptId)) throw new BusinessException("脚本标识不能为空");
+                if (!sceneScriptIds.add(scriptId)) throw new BusinessException("同一场景不能重复加入同一条脚本");
+                if (!assignedScriptIds.add(scriptId)) throw new BusinessException("同一条脚本不能加入多个场景");
+
+                ScriptVO script = scriptsById.get(scriptId);
+                if (script == null) throw new BusinessException("所选脚本不存在或不属于当前项目");
+
+                BriefVO brief = StringUtils.hasText(script.getBriefId()) ? briefsById.get(script.getBriefId()) : null;
+                String modelId = brief != null ? "brief-" + brief.getId() : "unlinked-scripts";
+                String modelName = brief == null ? "未关联型号" : firstText(brief.getProductModel(), brief.getProductName(), brief.getName(), "未关联型号");
+                String productName = brief == null ? "未关联 Brief 的脚本" : firstText(brief.getProductName(), brief.getName(), modelName);
+
+                Map<String, Object> model = models.get(modelId);
+                if (model == null) {
+                    model = new LinkedHashMap<>();
+                    model.put("id", modelId);
+                    model.put("name", modelName);
+                    model.put("count", 0);
+                    models.put(modelId, model);
+                }
+                model.put("count", (int) model.get("count") + 1);
+
+                Map<String, Object> assignment = new LinkedHashMap<>();
+                assignment.put("scriptId", script.getId());
+                assignment.put("scriptName", script.getName());
+                assignment.put("modelId", modelId);
+                assignment.put("modelName", modelName);
+                assignment.put("productName", productName);
+                assignment.put("briefId", script.getBriefId());
+                assignment.put("status", script.getStatus());
+                assignment.put("duration", script.getDuration());
                 assignments.add(assignment);
             }
+
+            int selected = requestedIds.size();
+            int number = index + 1;
+            String sceneId = StringUtils.hasText(setting.getId()) ? setting.getId().trim() : "scene-" + number;
+            List<Map<String, Object>> sceneModels = new ArrayList<>(models.values());
+
             Map<String, Object> scene = new LinkedHashMap<>();
-            scene.put("id", "scene-" + (index + 1)); scene.put("number", index + 1);
-            scene.put("name", sceneName); scene.put("imageUrl", setting == null ? "" : setting.getImageUrl());
-            scene.put("note", setting == null ? "" : setting.getNote());
-            scene.put("totalCount", totals[index]); scene.put("blankAssetKey", "S" + (index + 1) + "-blank");
+            scene.put("id", sceneId);
+            scene.put("number", number);
+            scene.put("name", name);
+            scene.put("imageUrl", imageUrl);
+            scene.put("note", note);
+            scene.put("plannedScriptCount", planned);
+            scene.put("selectedCount", selected);
+            scene.put("overLimit", selected > planned);
+            scene.put("models", sceneModels);
             scene.put("assignments", assignments);
             scenes.add(scene);
+
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("sceneId", sceneId);
+            row.put("sceneNumber", number);
+            row.put("sceneName", name);
+            row.put("imageUrl", imageUrl);
+            row.put("plannedCount", planned);
+            row.put("selectedCount", selected);
+            row.put("note", note);
+            row.put("models", sceneModels);
+            row.put("overLimit", selected > planned);
+            rows.add(row);
+
+            totalPlanned += planned;
+            totalSelected += selected;
         }
-        int totalScripts = models.stream().mapToInt(model -> (int) model.get("targetCount")).sum();
-        int baselineImages = totalScripts * 2;
-        int plannedImages = sceneCount + sceneCount * models.size();
+
         Map<String, Object> plan = new LinkedHashMap<>();
-        plan.put("scenes", scenes); plan.put("models", models);
-        plan.put("totalScripts", totalScripts); plan.put("minimumScenes", minimumScenes);
-        plan.put("blankAssets", sceneCount); plan.put("productAssets", sceneCount * models.size());
-        plan.put("baselineImages", baselineImages); plan.put("plannedImages", plannedImages);
-        plan.put("reusedImages", Math.max(0, baselineImages - plannedImages)); plan.put("totalAiImages", totalImages);
+        plan.put("scenes", scenes);
+        plan.put("rows", rows);
+        plan.put("sceneCount", scenes.size());
+        plan.put("totalPlanned", totalPlanned);
+        plan.put("totalSelected", totalSelected);
+        plan.put("totalScripts", totalSelected);
         return plan;
     }
 
-    private Map<String, Object> model(String id, String name, String productName, String briefId, int count) {
-        Map<String, Object> model = new LinkedHashMap<>();
-        model.put("id", id); model.put("modelId", id); model.put("name", name); model.put("modelName", name);
-        model.put("productName", productName); model.put("briefId", briefId);
-        model.put("targetCount", count); model.put("sourceCount", count);
-        return model;
+    private String firstText(String... values) {
+        for (String value : values) {
+            if (StringUtils.hasText(value)) return value.trim();
+        }
+        return "";
     }
 
     private AiSceneNoticePlan find(Integer projectId, LoginUser user) {

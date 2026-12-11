@@ -52,12 +52,14 @@ public class SecurityConfig {
                     "/api/payments/notify/alipay/contract",
                     "/api/payments/notify/alipay/deduct",
                     "/api/payments/notify/alipay/scan",
-                    "/api/internal/workflow/providers/**"
+                    "/api/internal/workflow/providers/**",
+                    "/api/internal/tts/**"
                 ).permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/site-config").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/script-formats").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/home-banners").permitAll()
                 .requestMatchers(HttpMethod.GET, "/api/briefs/share/**", "/api/briefs/share-pack/**").permitAll()
+                .requestMatchers(HttpMethod.GET, "/uploads/**").permitAll()
                 .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
                 .anyRequest().access(dynamicAuthorizationManager)
             )

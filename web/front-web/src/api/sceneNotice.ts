@@ -1,32 +1,30 @@
 import api from './request';
-import type { ScenePlan, SceneSetting } from '../pages/Workspace/ScenePlanning/scenePlanning';
+import type { SceneDraft } from '../pages/Workspace/ScenePlanning/scenePlanning';
 
-export interface SceneNoticeDraftRequest {
-  perSceneCap: number;
-  sceneCount: number;
-  scenes: SceneSetting[];
-  manualModels: Array<{ id: string; name: string; targetCount: number }>;
-  aiImageCounts: Record<string, number>;
-  rowNotes: Record<string, string>;
-  shootDate: string;
-  coordinator: string;
-  photographer: string;
-  actor: string;
+export interface SceneNoticeSaveRequest {
+  scenes: SceneDraft[];
+  shootDate?: string;
+  coordinator?: string;
+  photographer?: string;
+  actor?: string;
 }
 
 export interface SceneNoticeRecord {
   id?: string;
   projectId: string;
   version?: number;
-  draft: SceneNoticeDraftRequest;
-  plan: ScenePlan;
+  draft: {
+    scenes?: SceneDraft[];
+    [key: string]: unknown;
+  };
+  plan?: unknown;
   updatedAt?: string;
 }
 
 export const sceneNoticeApi = {
   get: (projectId: string): Promise<SceneNoticeRecord | null> => api.get(`/projects/${projectId}/scene-notice`),
-  preview: (projectId: string, data: SceneNoticeDraftRequest): Promise<SceneNoticeRecord> =>
+  preview: (projectId: string, data: SceneNoticeSaveRequest): Promise<SceneNoticeRecord> =>
     api.post(`/projects/${projectId}/scene-notice/preview`, data),
-  save: (projectId: string, data: SceneNoticeDraftRequest): Promise<SceneNoticeRecord> =>
+  save: (projectId: string, data: SceneNoticeSaveRequest): Promise<SceneNoticeRecord> =>
     api.put(`/projects/${projectId}/scene-notice`, data),
 };

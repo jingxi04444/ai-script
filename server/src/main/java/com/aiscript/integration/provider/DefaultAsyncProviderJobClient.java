@@ -145,6 +145,47 @@ public class DefaultAsyncProviderJobClient implements AsyncProviderJobClient {
         }
     }
 
+    @Override
+    public String submissionUrl(SysApiProviderConfig provider) {
+        return adapter(provider)
+            .map(candidate -> candidate.submissionUrl(provider))
+            .filter(StringUtils::hasText)
+            .orElse(null);
+    }
+
+    @Override
+    public Map<String, Object> submissionPayload(SysApiProviderConfig provider, String prompt, String model, java.util.List<String> referenceUrls) {
+        return pollingAdapters.stream()
+            .filter(candidate -> candidate.supports(provider))
+            .map(candidate -> candidate.submissionPayload(provider, prompt, model, referenceUrls))
+            .filter(java.util.Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    }
+
+    @Override
+    public Map<String, Object> submissionPayload(
+        SysApiProviderConfig provider,
+        String prompt,
+        String model,
+        java.util.List<String> referenceUrls,
+        Map<String, Object> options
+    ) {
+        return pollingAdapters.stream()
+            .filter(candidate -> candidate.supports(provider))
+            .map(candidate -> candidate.submissionPayload(provider, prompt, model, referenceUrls, options))
+            .filter(java.util.Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    }
+
+    @Override
+    public Map<String, Object> submissionPayload(SysApiProviderConfig provider, String prompt, String model) {
+        return adapter(provider)
+            .map(candidate -> candidate.submissionPayload(provider, prompt, model))
+            .orElse(null);
+    }
+
     @SuppressWarnings("unchecked")
     private Map<String, Object> asyncConfig(SysApiProviderConfig provider) {
         Object value = JsonUtils.toMap(provider.getConfigJson()).get("async_job");

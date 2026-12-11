@@ -20,6 +20,9 @@ import org.springframework.util.StringUtils;
 
 @Component
 public class DefaultAsrClient implements AsrClient {
+    /** 未配置 config_json.model 时使用的默认转写模型（SiliconFlow 的 SenseVoice） */
+    static final String DEFAULT_ASR_MODEL = "FunAudioLLM/SenseVoiceSmall";
+
     private final ProviderConfigService providerConfigService;
     private final SecretCipherService secretCipherService;
     private final HttpClient httpClient;
@@ -45,11 +48,17 @@ public class DefaultAsrClient implements AsrClient {
         if (provider.getEndpointUrl().contains("/audio/transcriptions")) {
             return transcribeByMultipartProvider(videoUrl, provider);
         }
+        Map<String, Object> requestBody = new java.util.LinkedHashMap<>();
+        requestBody.put("videoUrl", videoUrl);
+        // 通用 JSON 协议下，配置了模型就一并透传
+        if (configuredModel(provider) != null) {
+            requestBody.put("model", configuredModel(provider));
+        }
         HttpRequest.Builder builder = HttpRequest.newBuilder()
             .uri(URI.create(provider.getEndpointUrl()))
             .timeout(Duration.ofMillis(provider.getTimeoutMs() == null ? 30000 : provider.getTimeoutMs()))
             .header("Content-Type", "application/json")
-            .POST(HttpRequest.BodyPublishers.ofString(JsonUtils.toJson(Map.of("videoUrl", videoUrl))));
+            .POST(HttpRequest.BodyPublishers.ofString(JsonUtils.toJson(requestBody)));
         if (StringUtils.hasText(provider.getApiKeyEncrypted())) {
             builder.header("Authorization", "Bearer " + secretCipherService.decrypt(provider.getApiKeyEncrypted()));
         }
@@ -94,7 +103,7 @@ public class DefaultAsrClient implements AsrClient {
             download(videoUrl, videoFile, provider.getTimeoutMs());
             extractAudio(videoFile, audioFile);
             String boundary = "----AiScriptBoundary" + UUID.randomUUID().toString().replace("-", "");
-            byte[] body = multipartBody(boundary, audioFile);
+            byte[] body = multipartBody(boundary, audioFile, resolveModel(provider));
             HttpRequest.Builder builder = HttpRequest.newBuilder()
                 .uri(URI.create(provider.getEndpointUrl()))
                 .timeout(Duration.ofMillis(provider.getTimeoutMs() == null ? 120000 : provider.getTimeoutMs()))
@@ -194,10 +203,23 @@ public class DefaultAsrClient implements AsrClient {
         return normalized.length() <= maxLength ? normalized : normalized.substring(0, maxLength) + "...";
     }
 
-    private byte[] multipartBody(String boundary, Path audioFile) throws Exception {
+    /** config_json.model 优先，未配置时回落到默认转写模型 */
+    String resolveModel(SysApiProviderConfig provider) {
+        String configured = configuredModel(provider);
+        return configured == null ? DEFAULT_ASR_MODEL : configured;
+    }
+
+    private String configuredModel(SysApiProviderConfig provider) {
+        Object configured = JsonUtils.toMap(provider.getConfigJson()).get("model");
+        return configured != null && StringUtils.hasText(String.valueOf(configured))
+            ? String.valueOf(configured).trim()
+            : null;
+    }
+
+    private byte[] multipartBody(String boundary, Path audioFile, String model) throws Exception {
         String prefix = "--" + boundary + "\r\n"
             + "Content-Disposition: form-data; name=\"model\"\r\n\r\n"
-            + "FunAudioLLM/SenseVoiceSmall\r\n"
+            + model + "\r\n"
             + "--" + boundary + "\r\n"
             + "Content-Disposition: form-data; name=\"file\"; filename=\"audio.mp3\"\r\n"
             + "Content-Type: audio/mpeg\r\n\r\n";

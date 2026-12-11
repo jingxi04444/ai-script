@@ -52,6 +52,34 @@ public class SiliconFlowVideoPollingAdapter implements AsyncProviderPollingAdapt
     }
 
     @Override
+    public Map<String, Object> submissionPayload(
+        SysApiProviderConfig provider,
+        String prompt,
+        String model,
+        List<String> referenceUrls,
+        Map<String, Object> options
+    ) {
+        Map<String, Object> config = JsonUtils.toMap(provider.getConfigJson());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        Object configuredModel = config.get("model");
+        String resolvedModel = configuredModel == null ? model : String.valueOf(configuredModel);
+        if (StringUtils.hasText(resolvedModel)) payload.put("model", resolvedModel);
+        payload.put("prompt", prompt == null ? "" : prompt);
+        payload.put("image_size", imageSize(text(options == null ? null : options.get("aspectRatio"))));
+        String negativePrompt = text(options == null ? null : options.get("negativePrompt"));
+        if (StringUtils.hasText(negativePrompt)) payload.put("negative_prompt", negativePrompt);
+        Object seed = options == null ? null : options.get("seed");
+        if (seed instanceof Number || StringUtils.hasText(String.valueOf(seed))) {
+            try {
+                payload.put("seed", Long.parseLong(String.valueOf(seed)));
+            } catch (NumberFormatException ignored) {
+                // The provider applies its own random seed when the canvas seed is invalid.
+            }
+        }
+        return payload;
+    }
+
+    @Override
     public Map<String, Object> acceptSubmission(
         SysApiProviderConfig provider,
         Map<String, Object> response
@@ -209,6 +237,14 @@ public class SiliconFlowVideoPollingAdapter implements AsyncProviderPollingAdapt
 
     private String normalize(String value) {
         return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+    }
+
+    private String imageSize(String aspectRatio) {
+        return switch (aspectRatio == null ? "" : aspectRatio.trim()) {
+            case "9:16" -> "720x1280";
+            case "1:1" -> "960x960";
+            default -> "1280x720";
+        };
     }
 
     private String text(Object value) {

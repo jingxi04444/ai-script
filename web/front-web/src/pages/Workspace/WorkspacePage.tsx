@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { message } from 'antd';
 import {
   LeftOutlined,
@@ -52,6 +52,7 @@ interface BriefDetectionSession {
 
 const WorkspacePage = () => {
   const navigate = useNavigate();
+  const { projectId: routeProjectId } = useParams<{ projectId: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     projectId,
@@ -88,7 +89,8 @@ const WorkspacePage = () => {
   const editingScriptId = searchParams.get('editScriptId');
   const briefOrigin = searchParams.get('briefOrigin');
   const assetBriefProjectId = searchParams.get('assetProjectId');
-  const currentProjectId = searchParams.get('projectId') || projectId;
+  const queryProjectId = searchParams.get('projectId');
+  const currentProjectId = routeProjectId || queryProjectId || projectId;
   const visualView = searchParams.get('visualView') === 'canvas' ? 'canvas' : 'plan';
   const isAssetBriefDetail = briefOrigin === 'assets'
     && searchParams.get('briefDialog') === '1'
@@ -174,7 +176,7 @@ const WorkspacePage = () => {
     const nextParams = new URLSearchParams(searchParams);
     nextParams.set('step', step);
     if (step !== 'visual') nextParams.delete('visualView');
-    if (projectId) nextParams.set('projectId', projectId);
+    if (currentProjectId) nextParams.set('projectId', currentProjectId);
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -191,7 +193,7 @@ const WorkspacePage = () => {
     nextParams.delete('scriptMode');
     nextParams.delete('editScriptId');
     nextParams.delete('returnStep');
-    if (projectId) nextParams.set('projectId', projectId);
+    if (currentProjectId) nextParams.set('projectId', currentProjectId);
     setSearchParams(nextParams, { replace: true });
     setActiveStep('script-generator');
   };
@@ -204,7 +206,7 @@ const WorkspacePage = () => {
 
   useEffect(() => {
     if (isAssetBriefDetail) return;
-    const id = searchParams.get('projectId');
+    const id = routeProjectId || queryProjectId;
     if (!id) {
       if (projectId) {
         reset();
@@ -218,7 +220,7 @@ const WorkspacePage = () => {
       setProject({ id: project.id, title: project.name });
       setTitleDraft(project.name);
     }).catch(() => message.warning('项目详情加载失败'));
-  }, [isAssetBriefDetail, projectId, reset, searchParams, setProject]);
+  }, [isAssetBriefDetail, projectId, queryProjectId, reset, routeProjectId, setProject]);
 
   useEffect(() => {
     const step = searchParams.get('step');
@@ -239,7 +241,8 @@ const WorkspacePage = () => {
   }, [activeScriptMode, setScriptMode]);
 
   const ensureProjectId = async (fallbackTitle?: string) => {
-    if (projectId) return projectId;
+    const resolvedProjectId = routeProjectId || searchParams.get('projectId') || projectId;
+    if (resolvedProjectId) return resolvedProjectId;
     const nextTitle = projectTitle.trim() && projectTitle.trim() !== '未命名项目'
       ? projectTitle.trim()
       : fallbackTitle?.trim();
@@ -276,33 +279,33 @@ const WorkspacePage = () => {
   const renderPanel = () => {
     switch (activeStep) {
       case 'selling-points':
-        return <SellingPointsPanel ref={sellingPointsRef} projectId={projectId} productName={productName} ensureProjectId={ensureProjectId} operationCosts={operationCosts} onBriefDetect={(currentBrief) => setBriefDetectionSession(currentBrief ? { brief: currentBrief, requestNo: createOperationRequestNo('brief_detect') } : null)} onUpload={() => setUploadDialog(true)} onProductNameLoaded={setProductName} />;
+        return <SellingPointsPanel ref={sellingPointsRef} projectId={currentProjectId || null} productName={productName} ensureProjectId={ensureProjectId} operationCosts={operationCosts} onBriefDetect={(currentBrief) => setBriefDetectionSession(currentBrief ? { brief: currentBrief, requestNo: createOperationRequestNo('brief_detect') } : null)} onUpload={() => setUploadDialog(true)} onProductNameLoaded={setProductName} />;
       case 'script-generator':
-        return <ScriptGeneratorPanel projectId={projectId} ensureProjectId={ensureProjectId} operationCosts={operationCosts} />;
+        return <ScriptGeneratorPanel projectId={currentProjectId || null} ensureProjectId={ensureProjectId} operationCosts={operationCosts} />;
       case 'storyboard':
         return (
           <>
-            <StoryboardPanel projectId={projectId} onPolishScript={(mode, scriptId) => {
+            <StoryboardPanel projectId={currentProjectId || null} onPolishScript={(mode, scriptId) => {
               setScriptMode(mode);
               const nextParams = new URLSearchParams(searchParams);
               nextParams.set('step', 'storyboard');
               nextParams.set('scriptMode', mode);
               nextParams.set('editScriptId', scriptId);
               nextParams.set('returnStep', 'storyboard');
-              if (projectId) nextParams.set('projectId', projectId);
+              if (currentProjectId) nextParams.set('projectId', currentProjectId);
               setSearchParams(nextParams, { replace: true });
             }} />
             {editingScriptId && (
-              <ScriptGeneratorPanel dialogOnly projectId={projectId} ensureProjectId={ensureProjectId} operationCosts={operationCosts} />
+              <ScriptGeneratorPanel dialogOnly projectId={currentProjectId || null} ensureProjectId={ensureProjectId} operationCosts={operationCosts} />
             )}
           </>
         );
       case 'visual':
         return visualView === 'canvas'
-          ? <VisualCanvasPanel mode="image" projectId={projectId} projectTitle={projectTitle} ensureProjectId={ensureProjectId} />
-          : <ScenePlanningPanel key={projectId || 'draft'} projectId={projectId} projectTitle={projectTitle} onOpenCanvas={() => setVisualView('canvas')} />;
+          ? <VisualCanvasPanel mode="image" projectId={currentProjectId || null} projectTitle={projectTitle} ensureProjectId={ensureProjectId} />
+          : <ScenePlanningPanel key={currentProjectId || 'draft'} projectId={currentProjectId || null} projectTitle={projectTitle} />;
       case 'video':
-        return <VisualCanvasPanel mode="video" projectId={projectId} projectTitle={projectTitle} ensureProjectId={ensureProjectId} />;
+        return <VisualCanvasPanel mode="video" projectId={currentProjectId || null} projectTitle={projectTitle} ensureProjectId={ensureProjectId} />;
       case 'preview':
         return <DevelopmentPanel featureName="视频预览" />;
       default:

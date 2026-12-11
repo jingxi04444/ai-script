@@ -1,12 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import CanvasIcon from './CanvasIcon';
-import { message, Modal, Tooltip } from 'antd';
+import { Input, message, Modal, Tooltip } from 'antd';
+import { canvasApi, type CanvasItem } from '../../../api/canvas';
+import { useSearchParams } from 'react-router-dom';
 import {
   MiniMap,
   ConnectionMode,
   ReactFlow,
   ReactFlowProvider,
+  ViewportPortal,
   type IsValidConnection,
   type NodeMouseHandler,
   type OnConnect,
@@ -19,13 +22,12 @@ import { useWorkflowStore } from '../../../stores/workflowStore';
 import { useAuthStore } from '../../../stores/authStore';
 import { config } from '../../../config';
 import { referenceKinds, referenceSelectionPatch } from '../../../utils/workflowReferences';
-import { isCreativeResourceType, isLegacyUploadedCharacterResource, type CreativeResourceType } from '../../../types/creativeResource';
-import type { WorkflowEdge, WorkflowMode, WorkflowNode, WorkflowNodeKind, WorkflowRun, WorkflowRunEvent } from '../../../types/workflow';
+import { isCreativeResourceType, isLegacyUploadedCharacterResource, type CreativeResource, type CreativeResourceType } from '../../../types/creativeResource';
+import { normalizeLegacyAudioNode, type WorkflowEdge, type WorkflowMode, type WorkflowNode, type WorkflowNodeData, type WorkflowNodeKind, type WorkflowRun, type WorkflowRunEvent } from '../../../types/workflow';
 import NodeLibrary from './NodeLibrary';
 import WorkflowNodeCard, { isWorkflowEditorKind, WorkflowNodeSelectionEditor } from './WorkflowNodeCard';
 import WorkflowMarkSelector from './WorkflowMarkSelector';
 import WorkflowResourceInspector from './WorkflowResourceInspector';
-import WorkflowRunMonitor from './WorkflowRunMonitor';
 import './visual-canvas-panel.css';
 import './canvas-studio.css';
 
@@ -39,6 +41,7 @@ interface VisualCanvasPanelProps {
 const nodeTypes = { workflow: WorkflowNodeCard };
 const DirectorStudio = lazy(() => import('./DirectorStudio/DirectorStudio'));
 const CreativeResourceLibrary = lazy(() => import('./CreativeLibrary/CreativeResourceLibrary'));
+const CharacterStudio = lazy(() => import('./CreativeLibrary/CharacterStudio'));
 const wait = (duration: number) => new Promise((resolve) => window.setTimeout(resolve, duration));
 
 const readTextOutput = (output?: Record<string, unknown>) => {
@@ -50,11 +53,45 @@ const readTextOutput = (output?: Record<string, unknown>) => {
   return undefined;
 };
 
+const serializeCanvasGraph = (nodes: WorkflowNode[], edges: WorkflowEdge[]) => JSON.stringify({
+  nodes: nodes.map((node) => ({ ...node, selected: false })),
+  edges: edges.map((edge) => ({ ...edge, selected: false })),
+});
+
+const mergeNewerServerNodeData = (localNodes: WorkflowNode[], serverNodes: WorkflowNode[]) => {
+  const serverById = new Map(serverNodes.map((node) => [node.id, node]));
+  const resultKeys = ['status', 'progress', 'taskId', 'outputUrl', 'outputText', 'errorMessage', 'resultRevision'] as const;
+  const promptKeys = ['shotPrompts', 'scriptPrompts', 'promptsRevision'] as const;
+  return localNodes.map((node) => {
+    const server = serverById.get(node.id);
+    if (!server) return node;
+    const data = { ...node.data };
+    if (Number(server.data.resultRevision || 0) > Number(node.data.resultRevision || 0)) {
+      resultKeys.forEach((key) => {
+        (data as Record<string, unknown>)[key] = server.data[key];
+      });
+    }
+    if (Number(server.data.promptsRevision || 0) > Number(node.data.promptsRevision || 0)) {
+      promptKeys.forEach((key) => {
+        (data as Record<string, unknown>)[key] = server.data[key];
+      });
+      if (server.data.scriptSteps) data.scriptSteps = server.data.scriptSteps;
+    }
+    return { ...node, data };
+  });
+};
+
 interface CanvasContextMenuState {
   x: number;
   y: number;
   flowPosition: { x: number; y: number };
   nodeId?: string;
+}
+
+interface CanvasRowMenuState {
+  item: CanvasItem;
+  left: number;
+  top: number;
 }
 
 interface WorkflowClipboard {
@@ -76,25 +113,46 @@ interface CanvasSelectionState {
 }
 
 const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工作区', ensureProjectId }: VisualCanvasPanelProps) => {
+  console.info('[canvas] panel mounted', new Date().toISOString());
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createName, setCreateName] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
+  const [canvasRowMenu, setCanvasRowMenu] = useState<CanvasRowMenuState | null>(null);
+  const [renameTarget, setRenameTarget] = useState<{ id: string; name: string } | null>(null);
+  const [renameName, setRenameName] = useState('');
+  const canvasSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const canvasRowMenuRef = useRef<HTMLDivElement | null>(null);
+  const [canvasList, setCanvasList] = useState<CanvasItem[]>([]);
+  const savedSignaturesRef = useRef(new Map<string, string>());
+  const pendingCanvasSavesRef = useRef(new Map<string, string>());
+  const canvasSaveInFlightRef = useRef(false);
+  const canvasSaveRetryRef = useRef<number>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeCanvasId, setActiveCanvasId] = useState(searchParams.get('canvas') || '');
+  const canvasId = activeCanvasId;
+  const activeProjectId = projectId || searchParams.get('projectId') || '';
   const wrapperRef = useRef<HTMLDivElement>(null);
   const persistTimerRef = useRef<number>();
   const localPersistFailedRef = useRef(false);
+  const canvasContentReadyRef = useRef(false);
+  const canvasLoadVersionRef = useRef(0);
+  const [canvasContentReady, setCanvasContentReady] = useState(false);
   const clipboardRef = useRef<WorkflowClipboard | null>(null);
   const workflowRunAbortRef = useRef<AbortController | null>(null);
   const arrangeFitFrameRef = useRef<number>();
   const [agentPrompt, setAgentPrompt] = useState('');
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [characterStudioOpen, setCharacterStudioOpen] = useState(false);
   const [agentOpen, setAgentOpen] = useState(false);
   const [showMinimap, setShowMinimap] = useState(false);
   const [activeTool, setActiveTool] = useState<'select' | 'pan'>('select');
   const [canvasZoom, setCanvasZoom] = useState(1);
   const [moreOpen, setMoreOpen] = useState(false);
   const [workflowRunning, setWorkflowRunning] = useState(false);
-  const [runMonitorOpen, setRunMonitorOpen] = useState(false);
   const [activeRun, setActiveRun] = useState<WorkflowRun | null>(null);
   const [activeRunProjectId, setActiveRunProjectId] = useState<string | null>(null);
   const [activeStage, setActiveStage] = useState<string | null>(null);
-  const [resultOpen, setResultOpen] = useState(false);
   const [contextMenu, setContextMenu] = useState<CanvasContextMenuState | null>(null);
   const [libraryAnchor, setLibraryAnchor] = useState<CanvasContextMenuState | null>(null);
   const [selectionEditorAnchor, setSelectionEditorAnchor] = useState<SelectionEditorAnchor | null>(null);
@@ -115,6 +173,8 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
   const closeDirector = useWorkflowStore((state) => state.closeDirector);
   const load = useWorkflowStore((state) => state.load);
   const persist = useWorkflowStore((state) => state.persist);
+  const markSynced = useWorkflowStore((state) => state.markSynced);
+  const getLocalDraft = useWorkflowStore((state) => state.getLocalDraft);
   const checkpoint = useWorkflowStore((state) => state.checkpoint);
   const onNodesChange = useWorkflowStore((state) => state.onNodesChange);
   const onEdgesChange = useWorkflowStore((state) => state.onEdgesChange);
@@ -133,18 +193,67 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
   const createVideoProductionDraft = useWorkflowStore((state) => state.createVideoProductionDraft);
   const { fitView, fitBounds, screenToFlowPosition, zoomTo, setCenter, getZoom } = useReactFlow<WorkflowNode>();
 
+  const drainCanvasSaveQueue = useCallback(async () => {
+    if (canvasSaveInFlightRef.current) return;
+    canvasSaveInFlightRef.current = true;
+    let retry = false;
+    try {
+      while (pendingCanvasSavesRef.current.size) {
+        const next = pendingCanvasSavesRef.current.entries().next().value as [string, string] | undefined;
+        if (!next) break;
+        const [targetCanvasId, graph] = next;
+        pendingCanvasSavesRef.current.delete(targetCanvasId);
+        try {
+          await canvasApi.update(targetCanvasId, { graphJson: graph });
+          savedSignaturesRef.current.set(targetCanvasId, graph);
+          const current = useWorkflowStore.getState();
+          if (current.projectKey === targetCanvasId
+            && serializeCanvasGraph(current.nodes, current.edges) === graph) {
+            markSynced();
+          }
+        } catch {
+          retry = true;
+          const current = useWorkflowStore.getState();
+          if (current.projectKey === targetCanvasId) {
+            pendingCanvasSavesRef.current.set(
+              targetCanvasId,
+              serializeCanvasGraph(current.nodes, current.edges),
+            );
+          }
+          window.clearTimeout(canvasSaveRetryRef.current);
+          canvasSaveRetryRef.current = window.setTimeout(() => {
+            void drainCanvasSaveQueue();
+          }, 2000);
+          break;
+        }
+      }
+    } finally {
+      canvasSaveInFlightRef.current = false;
+      if (!retry && pendingCanvasSavesRef.current.size) void drainCanvasSaveQueue();
+    }
+  }, [markSynced]);
+
+  const queueCanvasSave = useCallback((targetCanvasId: string, graph: string) => {
+    if (savedSignaturesRef.current.get(targetCanvasId) === graph
+      && !pendingCanvasSavesRef.current.has(targetCanvasId)) return;
+    pendingCanvasSavesRef.current.set(targetCanvasId, graph);
+    void drainCanvasSaveQueue();
+  }, [drainCanvasSaveQueue]);
+
   useEffect(() => () => {
     if (arrangeFitFrameRef.current !== undefined) cancelAnimationFrame(arrangeFitFrameRef.current);
+    window.clearTimeout(canvasSaveRetryRef.current);
   }, []);
 
   const selectedEditorNode = useMemo(() => {
-    const selectedNodes = nodes.filter((node) => node.selected);
+    const selectedNodes = nodes.filter((node) => node?.data && node.selected);
     if (selectedNodes.length !== 1 || !isWorkflowEditorKind(selectedNodes[0].data.kind)) return null;
     return selectedNodes[0];
   }, [nodes]);
   const selectedResourceNode = useMemo(() => {
-    const selectedNodes = nodes.filter((node) => node.selected);
-    if (selectedNodes.length !== 1 || isWorkflowEditorKind(selectedNodes[0].data.kind) || selectedNodes[0].data.kind === 'director') return null;
+    const selectedNodes = nodes.filter((node) => node?.data && node.selected);
+    if (selectedNodes.length !== 1 || isWorkflowEditorKind(selectedNodes[0].data.kind)
+      || selectedNodes[0].data.kind === 'director' || selectedNodes[0].data.kind === 'scriptGenerator') return null;
     return selectedNodes[0];
   }, [nodes]);
   const selectedEditorNodeId = selectedEditorNode?.id;
@@ -248,6 +357,45 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     const outputCount = nodes.find((node) => node.data.kind === 'export')?.data.outputCount || 0;
     return { materialCount, outputCount };
   }, [nodes]);
+  const batchGroups = useMemo(() => {
+    const groups = new Map<string, {
+      id: string;
+      kind: 'storyboard' | 'video';
+      count: number;
+      expected: number;
+      left: number;
+      top: number;
+      right: number;
+      bottom: number;
+    }>();
+    nodes.forEach((node) => {
+      const groupId = node.data.batchGroupId;
+      const kind = node.data.batchGroupKind;
+      if (!groupId || (kind !== 'storyboard' && kind !== 'video')) return;
+      const width = node.measured?.width || node.width || (kind === 'storyboard' ? 340 : 246);
+      const height = node.measured?.height || node.height || (kind === 'storyboard' ? 170 : 220);
+      const current = groups.get(groupId);
+      if (current) {
+        current.count += 1;
+        current.left = Math.min(current.left, node.position.x);
+        current.top = Math.min(current.top, node.position.y);
+        current.right = Math.max(current.right, node.position.x + width);
+        current.bottom = Math.max(current.bottom, node.position.y + height);
+      } else {
+        groups.set(groupId, {
+          id: groupId,
+          kind,
+          count: 1,
+          expected: Number(node.data.batchGroupSize || 0),
+          left: node.position.x,
+          top: node.position.y,
+          right: node.position.x + width,
+          bottom: node.position.y + height,
+        });
+      }
+    });
+    return [...groups.values()];
+  }, [nodes]);
 
   const copySelection = useCallback(() => {
     const state = useWorkflowStore.getState();
@@ -302,18 +450,270 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     message.success(`已粘贴 ${pastedNodes.length} 个节点`);
   }, [checkpoint]);
 
+  const effectiveCanvasId = canvasId || (canvasList[0]?.id ?? '');
+
+  const switchCanvas = useCallback((nextCanvasId: string) => {
+    const current = useWorkflowStore.getState();
+    if (canvasId && current.projectKey === canvasId) {
+      queueCanvasSave(canvasId, serializeCanvasGraph(current.nodes, current.edges));
+    }
+    canvasContentReadyRef.current = false;
+    setCanvasContentReady(false);
+    setActiveCanvasId(nextCanvasId);
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('canvas', nextCanvasId);
+      if (activeProjectId) next.set('projectId', activeProjectId);
+      if (!next.get('step')) next.set('step', mode === 'video' ? 'video' : 'visual');
+      if (mode === 'image' && next.get('step') === 'visual') next.set('visualView', 'canvas');
+      return next;
+    }, { replace: true });
+  }, [activeProjectId, canvasId, mode, queueCanvasSave, setSearchParams]);
+
+  const selectCanvas = useCallback((item: { id: string; projectId: string }) => {
+    setCanvasMenuOpen(false);
+    switchCanvas(item.id);
+  }, [switchCanvas]);
+
+  const loadCanvases = useCallback(() => {
+    void (async () => {
+      const target = activeProjectId || await ensureProjectId();
+      if (target) window.localStorage.setItem('canvas.projectId', String(target));
+      if (!target) { setCanvasList([]); return; }
+      canvasApi.list(String(target))
+      .then(async (list) => {
+        if (!list || !list.length) {
+          const created = await canvasApi.create(String(target), { name: '画布 1' });
+          setCanvasList([{ id: String(created.id), name: created.name, projectId: String(target) }]);
+          if (!canvasId) switchCanvas(String(created.id));
+          return;
+        }
+        const nextList = list.map((item) => ({
+          id: String(item.id),
+          name: item.name,
+          projectId: String(item.projectId || target),
+          graphJson: item.graphJson,
+          sortNo: item.sortNo,
+        })).reverse();
+        setCanvasList(nextList);
+        if (!canvasId || !nextList.some((item) => item.id === canvasId)) {
+          switchCanvas(nextList[0].id);
+        }
+      })
+      .catch(() => setCanvasList([]));
+    })();
+  }, [activeProjectId, canvasId, ensureProjectId, switchCanvas]);
+
+  // 首次进入就把画布列表拉好，保证标题与勾选正确
+  useEffect(() => { loadCanvases(); }, [loadCanvases]);
+
+  const closeCanvasMenus = useCallback(() => {
+    setCanvasMenuOpen(false);
+    setCanvasRowMenu(null);
+  }, []);
+
+  const openCanvasRowMenu = (event: React.MouseEvent<HTMLButtonElement>, item: CanvasItem) => {
+    event.stopPropagation();
+    if (canvasRowMenu?.item.id === item.id) {
+      setCanvasRowMenu(null);
+      return;
+    }
+    const rect = event.currentTarget.getBoundingClientRect();
+    const menuWidth = 360;
+    const menuHeight = 332;
+    const left = rect.right + menuWidth + 16 <= window.innerWidth
+      ? rect.right + 4
+      : Math.max(12, window.innerWidth - menuWidth - 12);
+    const top = Math.max(12, Math.min(rect.top - 1, window.innerHeight - menuHeight - 12));
+    setCanvasRowMenu({ item, left, top });
+  };
+
+  const openCanvasInNewWindow = (item: CanvasItem) => {
+    const url = new URL(window.location.href);
+    url.searchParams.set('projectId', item.projectId);
+    url.searchParams.set('canvas', item.id);
+    url.searchParams.set('step', mode === 'video' ? 'video' : 'visual');
+    if (mode === 'image') url.searchParams.set('visualView', 'canvas');
+    window.open(url.toString(), '_blank', 'noopener,noreferrer');
+    closeCanvasMenus();
+  };
+
+  const beginCanvasRename = (item: CanvasItem) => {
+    setRenameTarget({ id: item.id, name: item.name });
+    setRenameName(item.name);
+    closeCanvasMenus();
+  };
+
+  const duplicateCanvas = async (item: CanvasItem) => {
+    closeCanvasMenus();
+    try {
+      const targetProject = activeProjectId || await ensureProjectId();
+      const graphJson = item.id === effectiveCanvasId
+        ? JSON.stringify({
+            nodes: useWorkflowStore.getState().nodes.map((node) => ({ ...node, selected: false })),
+            edges: useWorkflowStore.getState().edges.map((edge) => ({ ...edge, selected: false })),
+          })
+        : item.graphJson || undefined;
+      const created = await canvasApi.create(targetProject, {
+        name: `${item.name} 副本`,
+        graphJson,
+      });
+      switchCanvas(String(created.id));
+      await Promise.resolve(loadCanvases());
+      message.success('画布已复制');
+    } catch {
+      message.error('复制画布失败');
+    }
+  };
+
+  const deleteCanvas = (item: CanvasItem) => {
+    closeCanvasMenus();
+    Modal.confirm({
+      title: '删除画布？',
+      content: `「${item.name}」中的节点内容也会一起删除，删除后无法恢复。`,
+      okText: '删除画布',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await canvasApi.remove(item.id);
+        const rest = canvasList.filter((canvas) => canvas.id !== item.id);
+        setCanvasList(rest);
+        if (item.id === effectiveCanvasId && rest.length) switchCanvas(rest[0].id);
+        loadCanvases();
+        message.success('画布已删除');
+      },
+    });
+  };
+
   useEffect(() => {
-    load(projectId, mode);
-    const timer = window.setTimeout(() => {
-      if (useWorkflowStore.getState().nodes.length) {
-        void fitView({ padding: 0.1, minZoom: 0.18, maxZoom: 0.82, duration: 520 });
-      } else {
-        void zoomTo(1);
-        setCanvasZoom(1);
-      }
-    }, 80);
-    return () => window.clearTimeout(timer);
-  }, [fitView, load, mode, projectId, zoomTo]);
+    if (!canvasMenuOpen && !canvasRowMenu) return undefined;
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      if (canvasSwitcherRef.current?.contains(target) || canvasRowMenuRef.current?.contains(target)) return;
+      closeCanvasMenus();
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    return () => document.removeEventListener('pointerdown', handlePointerDown);
+  }, [canvasMenuOpen, canvasRowMenu, closeCanvasMenus]);
+
+  // 每张画布独立加载和保存；后端 graphJson 优先，本地草稿仅作为离线回退。
+  useEffect(() => {
+    const loadVersion = ++canvasLoadVersionRef.current;
+    canvasContentReadyRef.current = false;
+    setCanvasContentReady(false);
+    if (!canvasId || !activeProjectId) return undefined;
+    load(canvasId, mode);
+    let cancelled = false;
+    canvasApi.list(String(activeProjectId))
+      .then((list) => {
+        if (cancelled || loadVersion !== canvasLoadVersionRef.current) return;
+        const target = (list || []).find((item) => String(item.id) === canvasId);
+        const graphJson = typeof target?.graphJson === 'string' ? target.graphJson.trim() : '';
+        const localDraft = getLocalDraft(canvasId);
+        const serverNodeData = graphJson
+          ? (JSON.parse(graphJson) as { nodes?: WorkflowNode[] }).nodes || []
+          : [];
+        if (localDraft?.dirty) {
+          // A dirty local draft is newer than the last acknowledged backend graph.
+          const localNodes = mergeNewerServerNodeData(
+            localDraft.nodes.map(normalizeLegacyAudioNode),
+            serverNodeData.map((node) => normalizeLegacyAudioNode(node)),
+          );
+          useWorkflowStore.setState({
+            projectKey: canvasId,
+            mode,
+            nodes: localNodes,
+            edges: localDraft.edges,
+            past: [],
+            future: [],
+          });
+          pendingCanvasSavesRef.current.set(canvasId, serializeCanvasGraph(localNodes, localDraft.edges));
+        } else if (graphJson) {
+          const parsed = JSON.parse(graphJson) as { nodes?: Array<{ data?: unknown }>; edges?: unknown[] };
+          const safeNodes = (parsed.nodes || [])
+            .filter((node) => node && typeof node === 'object' && node.data)
+            .map((node) => normalizeLegacyAudioNode(node as WorkflowNode));
+          const safeEdges = (Array.isArray(parsed.edges) ? parsed.edges : []) as WorkflowEdge[];
+          useWorkflowStore.setState({
+            projectKey: canvasId,
+            nodes: safeNodes as never,
+            edges: safeEdges as never,
+            past: [],
+            future: [],
+          });
+          savedSignaturesRef.current.set(canvasId, serializeCanvasGraph(safeNodes, safeEdges));
+        } else {
+          const current = useWorkflowStore.getState();
+          if (current.projectKey === canvasId && (current.nodes.length || current.edges.length)) {
+            pendingCanvasSavesRef.current.set(canvasId, serializeCanvasGraph(current.nodes, current.edges));
+          }
+        }
+        canvasContentReadyRef.current = true;
+        setCanvasContentReady(true);
+        if (pendingCanvasSavesRef.current.has(canvasId)) void drainCanvasSaveQueue();
+        window.setTimeout(() => {
+          if (cancelled) return;
+          if (useWorkflowStore.getState().nodes.length) {
+            void fitView({ padding: 0.1, minZoom: 0.18, maxZoom: 0.82, duration: 520 });
+          } else {
+            void zoomTo(1);
+            setCanvasZoom(1);
+          }
+        }, 80);
+      })
+      .catch(() => {
+        if (cancelled || loadVersion !== canvasLoadVersionRef.current) return;
+        canvasContentReadyRef.current = true;
+        setCanvasContentReady(true);
+      });
+    return () => { cancelled = true; };
+  }, [activeProjectId, canvasId, drainCanvasSaveQueue, fitView, getLocalDraft, load, mode, zoomTo]);
+
+  // 自动保存：节点/连线变化后 2 秒防抖保存，内容没变不重复提交
+  useEffect(() => {
+    if (!canvasId || !canvasContentReady) return undefined;
+    let timer: number | undefined;
+    const flush = () => {
+      const current = useWorkflowStore.getState();
+      if (!canvasContentReadyRef.current || current.projectKey !== canvasId) return;
+      queueCanvasSave(canvasId, serializeCanvasGraph(current.nodes, current.edges));
+    };
+    const unsubscribe = useWorkflowStore.subscribe(() => {
+      const current = useWorkflowStore.getState();
+      if (current.projectKey !== canvasId) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(flush, 1000);
+    });
+    const flushWhenHidden = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', flushWhenHidden);
+    return () => {
+      window.clearTimeout(timer);
+      flush();
+      unsubscribe();
+      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', flushWhenHidden);
+    };
+  }, [canvasContentReady, canvasId, queueCanvasSave]);
+
+  useEffect(() => {
+    if (activeProjectId) window.localStorage.setItem('canvas.projectId', String(activeProjectId));
+  }, [activeProjectId]);
+
+  useEffect(() => {
+    if (!canvasContentReady) return;
+    const current = useWorkflowStore.getState();
+    current.nodes
+      .filter((node) => node.data.kind === 'scriptGenerator')
+      .forEach((node) => {
+        const prompts = node.data.shotPrompts && typeof node.data.shotPrompts === 'object'
+          ? node.data.shotPrompts as Record<string, { imagePrompt?: string; videoPrompt?: string }>
+          : {};
+        if (Object.keys(prompts).length) current.syncShotBatchPrompts(node.id, prompts);
+      });
+  }, [canvasContentReady, nodes]);
 
   useEffect(() => () => workflowRunAbortRef.current?.abort(), []);
 
@@ -367,6 +767,8 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
   useEffect(() => {
     window.clearTimeout(persistTimerRef.current);
     persistTimerRef.current = window.setTimeout(() => {
+      if (!canvasContentReadyRef.current) return;
+      if (useWorkflowStore.getState().projectKey !== canvasId) return;
       try {
         persist();
         if (localPersistFailedRef.current) message.destroy('workflow-local-persist-error');
@@ -384,7 +786,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
       }
     }, 450);
     return () => window.clearTimeout(persistTimerRef.current);
-  }, [edges, nodes, persist]);
+  }, [canvasContentReady, canvasId, edges, nodes, persist]);
 
   useEffect(() => {
     const handleKeyboard = (event: KeyboardEvent) => {
@@ -412,6 +814,14 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
         event.preventDefault();
         deleteSelection();
       } else if (event.key === 'Escape') {
+        if (canvasRowMenu) {
+          setCanvasRowMenu(null);
+          return;
+        }
+        if (canvasMenuOpen) {
+          setCanvasMenuOpen(false);
+          return;
+        }
         if (markTargetNodeId) {
           setMarkTargetNodeId(null);
           setSelectedMarkParts([]);
@@ -428,7 +838,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     };
     window.addEventListener('keydown', handleKeyboard);
     return () => window.removeEventListener('keydown', handleKeyboard);
-  }, [activeDirectorNodeId, creativeLibraryRequest, canvasSelection, copySelection, deleteSelection, duplicateSelection, markTargetNodeId, pasteClipboard, redo, selectAll, undo]);
+  }, [activeDirectorNodeId, canvasMenuOpen, canvasRowMenu, creativeLibraryRequest, canvasSelection, copySelection, deleteSelection, duplicateSelection, markTargetNodeId, pasteClipboard, redo, selectAll, undo]);
 
   useEffect(() => {
     if (!pendingRunNodeId) return;
@@ -444,7 +854,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
       return;
     }
     const runNode = async () => {
-      const executable = new Set<WorkflowNodeKind>(['text', 'scriptGenerator', 'prompt', 'categorySkill', 'storyboard', 'image', 'video', 'music', 'voice', 'batchMaterial', 'editor', 'export']);
+      const executable = new Set<WorkflowNodeKind>(['text', 'scriptGenerator', 'prompt', 'categorySkill', 'storyboard', 'image', 'video', 'audio', 'music', 'voice', 'batchMaterial', 'editor', 'export']);
       if (!executable.has(node.data.kind)) {
         message.info('这是资源或编辑节点，请在画布中配置后运行其下游生成节点');
         return;
@@ -483,9 +893,9 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
           mode, graphJson,
           idempotencyKey: `node-${currentProjectId}-${node.id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         });
-        setActiveRun(run); setActiveRunProjectId(currentProjectId); setRunMonitorOpen(true);
+        setActiveRun(run); setActiveRunProjectId(currentProjectId);
         selected.forEach(id => updateNodeData(id, { status: 'queued', progress: 0, taskId: run.id }));
-        message.info(`已提交 ${validation.nodeCount} 个节点（包含必要上游），执行状态可在监控面板查看`);
+        message.info(`已提交 ${validation.nodeCount} 个节点，执行状态会实时显示在节点上`);
       } catch (error) {
         updateNodeData(node.id, { status: 'failed', progress: 0 });
         message.error(error instanceof Error ? error.message : `${node.data.title}运行失败`);
@@ -702,7 +1112,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
   const saveWorkflow = async () => {
     persist();
     try {
-      const currentProjectId = await ensureProjectId();
+      const currentProjectId = activeProjectId || await ensureProjectId();
       const graphJson = JSON.stringify({
         nodes: useWorkflowStore.getState().nodes.map((node) => ({ ...node, selected: false })),
         edges: useWorkflowStore.getState().edges.map((edge) => ({ ...edge, selected: false })),
@@ -712,12 +1122,14 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
         message.error(validation.errors[0] || '工作流校验失败');
         return;
       }
-      const saved = await workflowApi.save(currentProjectId, {
-        name: `${projectTitle} · 产品视频生产工作流`,
-        mode,
-        graphJson,
-      });
-      message.success(`画布已保存到项目（版本 ${saved.version}）`);
+      const saved: { version?: number; id?: string } = canvasId
+        ? await canvasApi.update(canvasId, { graphJson })
+        : await workflowApi.save(currentProjectId, {
+            name: `${projectTitle} · 产品视频生产工作流`,
+            mode,
+            graphJson,
+          });
+      message.success(canvasId ? '画布已保存' : `画布已保存到项目（版本 ${saved.version}）`);
     } catch {
       message.warning('画布已保存在当前浏览器，后端服务可用后可同步到项目');
     }
@@ -735,7 +1147,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     setActiveRunProjectId(null);
     setActiveRun({
       id: previewRunId,
-      projectId: projectId || 'preview',
+      projectId: activeProjectId || 'preview',
       workflowVersion: 1,
       status: 'running',
       progress: 1,
@@ -754,7 +1166,6 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
         progress: 0,
       })),
     });
-    setRunMonitorOpen(true);
     for (const stage of stageOrder) {
       const stageNodes = useWorkflowStore.getState().nodes.filter((node) => node.data.stage === stage);
       if (!stageNodes.length) continue;
@@ -804,7 +1215,6 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
       finishedAt: new Date().toISOString(),
     } : current);
     setActiveStage('DONE');
-    setResultOpen(true);
     message.success(`工作流校验通过：计划生成 ${productionSummary.materialCount} 个镜头素材，组装 ${productionSummary.outputCount} 条视频`);
   };
 
@@ -813,13 +1223,31 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     if (event.nodeId) {
       const outputUrl = typeof event.output?.assetUrl === 'string' ? event.output.assetUrl : undefined;
       const outputText = readTextOutput(event.output);
-      updateNodeData(event.nodeId, {
+      const patch: Partial<WorkflowNodeData> = {
         status: event.status === 'success' ? 'success' : event.status === 'failed' ? 'failed' : 'running',
         progress: event.progress ?? (event.status === 'success' ? 100 : 10),
         taskId: event.runId,
         ...(outputUrl ? { outputUrl } : {}),
         ...(outputText ? { outputText } : {}),
-      });
+        ...(event.status === 'failed' && event.message ? { errorMessage: event.message } : {}),
+        ...(event.status === 'success' ? { errorMessage: undefined } : {}),
+      };
+      const shouldPersistResult = event.status === 'success' || event.status === 'failed' || Boolean(outputUrl);
+      if (shouldPersistResult) {
+        const current = useWorkflowStore.getState();
+        const node = current.nodes.find((item) => item.id === event.nodeId);
+        const resultRevision = Math.max(Date.now(), Number(node?.data.resultRevision || 0) + 1);
+        const persisted = { ...patch, resultRevision };
+        updateNodeData(event.nodeId, persisted);
+        const targetCanvasId = canvasId || current.projectKey;
+        if (targetCanvasId && targetCanvasId !== 'draft') {
+          void canvasApi.patchNodeData(targetCanvasId, event.nodeId, persisted).catch(() => {
+            message.error(`「${node?.data.title || event.nodeId}」结果已生成，但保存失败，请重试`);
+          });
+        }
+      } else {
+        updateNodeData(event.nodeId, patch);
+      }
       setActiveRun((current) => {
         if (!current) return current;
         const canvasNode = useWorkflowStore.getState().nodes.find((node) => node.id === event.nodeId);
@@ -855,7 +1283,6 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     }
     if (event.type === 'WORKFLOW_COMPLETED') {
       setActiveStage('DONE');
-      setResultOpen(true);
       setActiveRun((current) => current ? { ...current, status: 'success', progress: 100, completedNodes: current.totalNodes, finishedAt: eventTime } : current);
     }
     if (event.type === 'WORKFLOW_FAILED') {
@@ -864,7 +1291,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     if (event.type === 'WORKFLOW_CANCELED') {
       setActiveRun((current) => current ? { ...current, status: 'canceled', finishedAt: eventTime } : current);
     }
-  }, [updateNodeData]);
+  }, [canvasId, updateNodeData]);
 
   const runWorkflowPreview = async () => {
     if (workflowRunning) return;
@@ -883,7 +1310,6 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
       return;
     }
     setWorkflowRunning(true);
-    setResultOpen(false);
     let remoteRunId: string | null = null;
     try {
       const currentProjectId = await ensureProjectId();
@@ -894,11 +1320,13 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
       });
       const validation = await workflowApi.validate(currentProjectId, graphJson);
       if (!validation.valid) throw new Error(validation.errors[0] || '工作流校验失败');
-      const saved = await workflowApi.save(currentProjectId, {
-        name: `${projectTitle} · 产品视频生产工作流`,
-        mode,
-        graphJson,
-      });
+      const saved: { version?: number; id?: string } = canvasId
+        ? await canvasApi.update(canvasId, { graphJson })
+        : await workflowApi.save(currentProjectId, {
+            name: `${projectTitle} · 产品视频生产工作流`,
+            mode,
+            graphJson,
+          });
       const run = await workflowApi.startRun(currentProjectId, {
         workflowId: saved.id,
         workflowVersion: saved.version,
@@ -909,11 +1337,13 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
       remoteRunId = run.id;
       setActiveRun(run);
       setActiveRunProjectId(currentProjectId);
-      setRunMonitorOpen(true);
+      const queuedNodeIds = new Set((run.nodes || []).map((nodeRun) => nodeRun.nodeId));
       useWorkflowStore.setState((state) => ({
         nodes: state.nodes.map((node) => ({
           ...node,
-          data: { ...node.data, status: 'queued', progress: 0, taskId: run.id },
+          data: queuedNodeIds.has(node.id)
+            ? { ...node.data, status: 'queued', progress: 0, taskId: run.id }
+            : node.data,
         })),
       }));
       const controller = new AbortController();
@@ -941,13 +1371,26 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
             outputText = undefined;
           }
         }
-        updateNodeData(nodeRun.nodeId, {
+        const patch: Partial<WorkflowNodeData> = {
           status: nodeRun.status === 'success' ? 'success' : nodeRun.status === 'failed' ? 'failed' : 'running',
           progress: nodeRun.progress,
           taskId: run.id,
           ...(outputUrl ? { outputUrl } : {}),
           ...(outputText ? { outputText } : {}),
-        });
+        };
+        if (nodeRun.status === 'success' || nodeRun.status === 'failed' || outputUrl) {
+          const current = useWorkflowStore.getState();
+          const node = current.nodes.find((item) => item.id === nodeRun.nodeId);
+          const resultRevision = Math.max(Date.now(), Number(node?.data.resultRevision || 0) + 1);
+          const persisted = { ...patch, resultRevision };
+          updateNodeData(nodeRun.nodeId, persisted);
+          const targetCanvasId = canvasId || current.projectKey;
+          if (targetCanvasId && targetCanvasId !== 'draft') {
+            void canvasApi.patchNodeData(targetCanvasId, nodeRun.nodeId, persisted).catch(() => undefined);
+          }
+        } else {
+          updateNodeData(nodeRun.nodeId, patch);
+        }
       });
       if (latestRun.status === 'success') terminalStatus = 'success';
       if (latestRun.status === 'failed') terminalStatus = 'failed';
@@ -987,6 +1430,33 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
     const selected = nodes.find(node => node.selected && (node.data.kind === 'image' || node.data.kind === 'video'));
     openCreativeLibrary(type, { position, targetNodeId: selected?.id });
     setLibraryOpen(false); setLibraryAnchor(null); setContextMenu(null);
+  };
+
+  const openCharacterStudio = () => {
+    setCharacterStudioOpen(true);
+    setLibraryOpen(false);
+    setLibraryAnchor(null);
+    setContextMenu(null);
+    setMoreOpen(false);
+  };
+
+  const applyStudioCharacter = (resource: CreativeResource) => {
+    const state = useWorkflowStore.getState();
+    const beforeIds = new Set(state.nodes.map(node => node.id));
+    const bounds = wrapperRef.current?.getBoundingClientRect();
+    const position = bounds
+      ? screenToFlowPosition({ x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 })
+      : undefined;
+    const firstId = state.applyCreativeResource(resource, { position });
+    const focusNodes = useWorkflowStore.getState().nodes.filter(node => node.id === firstId || !beforeIds.has(node.id));
+    if (focusNodes.length) {
+      const x = Math.min(...focusNodes.map(node => node.position.x));
+      const y = Math.min(...focusNodes.map(node => node.position.y));
+      const right = Math.max(...focusNodes.map(node => node.position.x + 304));
+      const bottom = Math.max(...focusNodes.map(node => node.position.y + 300));
+      void fitBounds({ x: x - 60, y: y - 90, width: right - x + 120, height: bottom - y + 180 }, { duration: 350, padding: .15 });
+    }
+    message.success(`已将「${resource.name}」添加到画布`);
   };
 
   return (
@@ -1030,6 +1500,9 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
         </Suspense>,
         document.body,
       ) : null}
+      {characterStudioOpen ? <Suspense fallback={null}>
+        <CharacterStudio userId={userId} onClose={() => setCharacterStudioOpen(false)} onApply={applyStudioCharacter} />
+      </Suspense> : null}
       <div className="workflow-canvas-stage">
         <div className="workflow-flow-wrap" onDoubleClick={event => {
           if ((event.target as HTMLElement).classList.contains('react-flow__pane')) {
@@ -1071,6 +1544,32 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
             defaultEdgeOptions={{ type: 'default', animated: false }}
             proOptions={{ hideAttribution: true }}
           >
+            <ViewportPortal>
+              <div
+                className="workflow-batch-group-layer"
+                aria-hidden="true"
+                style={{ '--workflow-batch-label-scale': Math.min(2.2, 1 / Math.max(canvasZoom, 0.18)) } as CSSProperties}
+              >
+                {batchGroups.map((group) => (
+                  <div
+                    key={group.id}
+                    className={`workflow-batch-group-box is-${group.kind}`}
+                    style={{
+                      left: group.left - 34,
+                      top: group.top - 64,
+                      width: group.right - group.left + 68,
+                      height: group.bottom - group.top + 94,
+                    }}
+                  >
+                    <span className="workflow-batch-group-label">
+                      <CanvasIcon name={group.kind === 'storyboard' ? 'ApartmentOutlined' : 'VideoCameraOutlined'} />
+                      <strong>{group.kind === 'storyboard' ? '分镜组' : '视频组'}</strong>
+                      <em>{group.count === group.expected || !group.expected ? `${group.count} 个镜头` : `${group.count} / ${group.expected} 个镜头`}</em>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </ViewportPortal>
             {showMinimap ? (
               <MiniMap
                 className="workflow-minimap"
@@ -1152,36 +1651,12 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
               onClose={clearSelection}
               onChange={(patch) => updateNodeData(selectedResourceNode.id, patch)}
               onRun={() => useWorkflowStore.getState().requestRun(selectedResourceNode.id)}
-              onPreview={() => setResultOpen(true)}
+              onPreview={() => {
+                const target = selectedResourceNode.data.outputUrl || selectedResourceNode.data.assetUrl;
+                if (typeof target === 'string' && target) window.open(target, '_blank', 'noopener');
+                else message.info('该节点还没有可预览的结果');
+              }}
             />
-          ) : null}
-
-          <WorkflowRunMonitor
-            open={runMonitorOpen}
-            run={activeRun}
-            canvasNodes={nodes}
-            onClose={() => setRunMonitorOpen(false)}
-          />
-
-          {resultOpen && !runMonitorOpen ? (
-            <aside className="workflow-result-tray" aria-label="成片结果">
-              <header>
-                <div><small>DEMO OUTPUT</small><strong>15 条视频已完成</strong></div>
-                <button type="button" aria-label="关闭成片结果" onClick={() => setResultOpen(false)}><CanvasIcon name="CloseOutlined" /></button>
-              </header>
-              <div className="workflow-result-grid">
-                {['卖点直给版', '场景种草版', '成分专业版'].map((name, index) => (
-                  <button type="button" key={name} onClick={() => message.success(`正在预览：${name}`)}>
-                    <span><CanvasIcon name="VideoCameraOutlined" /><em>0{index + 1}</em><i>{index === 0 ? '00:28' : index === 1 ? '00:32' : '00:25'}</i></span>
-                    <strong>{name}</strong><small>9:16 · 1080P</small>
-                  </button>
-                ))}
-              </div>
-              <footer>
-                <button type="button" onClick={() => message.info('Demo 已模拟打包 15 条成片')}><CanvasIcon name="DownloadOutlined" />批量导出</button>
-                <button type="button" className="primary" onClick={() => message.success('正在预览第一条成片')}><CanvasIcon name="EyeOutlined" />预览成片</button>
-              </footer>
-            </aside>
           ) : null}
 
           {libraryOpen ? (
@@ -1251,7 +1726,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
                 {([
                   { kind: 'image', icon: 'Image', label: '图片生成' },
                   { kind: 'video', icon: 'Video', label: '视频生成' },
-                  { kind: 'music', icon: 'Music', label: '音频生成' },
+                  { kind: 'audio', icon: 'Music', label: '音频生成' },
                   { kind: 'text', icon: 'Text', label: '脚本生成' },
                   { kind: 'editor', icon: 'Edit', label: '智能剪辑' },
                 ] as const).map(item => <button type="button" key={item.kind} onClick={() => {
@@ -1278,16 +1753,123 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
           ) : null}
         </div>
 
+        <Modal
+          open={createOpen}
+          rootClassName="canvas-dark-modal"
+          title="新建画布"
+          okText="创建"
+          cancelText="取消"
+          confirmLoading={creating}
+          onCancel={() => setCreateOpen(false)}
+          onOk={async () => {
+            if (!createName.trim()) { message.warning('请填写画布名称'); return; }
+            setCreating(true);
+            try {
+              const targetProject = activeProjectId || await ensureProjectId();
+              const created = await canvasApi.create(targetProject, { name: createName.trim() });
+              setCreateOpen(false);
+              switchCanvas(String(created.id));
+              loadCanvases();
+            } catch {
+              message.error('创建失败，请重试');
+            } finally {
+              setCreating(false);
+            }
+          }}
+        >
+          <Input value={createName} onChange={(event) => setCreateName(event.target.value)} placeholder="例如：九号平衡车投放素材" />
+        </Modal>
+
+        <Modal
+          open={Boolean(renameTarget)}
+          rootClassName="canvas-dark-modal"
+          title="重命名画布"
+          okText="确定"
+          cancelText="取消"
+          onCancel={() => setRenameTarget(null)}
+          onOk={() => {
+            if (!renameTarget || !renameName.trim()) { message.warning('请填写画布名称'); return; }
+            canvasApi.update(renameTarget.id, { name: renameName.trim() })
+              .then(() => {
+                message.success('已重命名');
+                setRenameTarget(null);
+                loadCanvases();
+              })
+              .catch(() => message.error('重命名失败'));
+          }}
+        >
+          <Input value={renameName} onChange={(event) => setRenameName(event.target.value)} placeholder="画布名称" />
+        </Modal>
+
         <div className="workflow-canvas-chrome" aria-label="画布固定工具层">
           <header className="workflow-canvas-header">
             <div className="canvas-project-controls">
-              <div className="workflow-canvas-title" title={projectTitle}>
-                <CanvasIcon name="Video" className="workflow-canvas-brand" />
-                <strong>{projectTitle}</strong>
-                <i />
-                <span>{mode === 'image' ? '画布 1' : '视频画布 1'}</span>
+              <div className="canvas-switcher" ref={canvasSwitcherRef}>
+                <button
+                  type="button"
+                  className="canvas-switcher-trigger"
+                  aria-expanded={canvasMenuOpen}
+                  onClick={() => {
+                    setCanvasRowMenu(null);
+                    setCanvasMenuOpen((open) => !open);
+                    if (!canvasMenuOpen) loadCanvases();
+                  }}
+                >
+                  <span className="canvas-switcher-project">{projectTitle}</span>
+                  <i className="canvas-switcher-divider" />
+                  <span className="canvas-switcher-current">
+                    {canvasList.find((item) => item.id === effectiveCanvasId)?.name || '画布 1'}
+                  </span>
+                  <CanvasIcon name="DownOutlined" className="canvas-switcher-caret" />
+                </button>
+                {canvasMenuOpen ? (
+                  <div className="canvas-switcher-menu" role="menu" aria-label="画布列表" onMouseDown={(event) => event.stopPropagation()}>
+                    <header>
+                      <span>画布</span>
+                      <button type="button" aria-label="新建画布" onClick={() => {
+                        void (async () => {
+                          try {
+                            const targetProject = activeProjectId || await ensureProjectId();
+                            const created = await canvasApi.create(targetProject, { name: `画布 ${canvasList.length + 1}` });
+                            closeCanvasMenus();
+                            switchCanvas(String(created.id));
+                            loadCanvases();
+                          } catch {
+                            message.error('新建画布失败');
+                          }
+                        })();
+                      }}><CanvasIcon name="PlusOutlined" /></button>
+                    </header>
+                    {canvasList.map((item) => (
+                      <div key={item.id} className={`canvas-switcher-row${item.id === effectiveCanvasId ? ' is-active' : ''}`}>
+                        <button
+                          type="button"
+                          className="canvas-switcher-name"
+                          onClick={() => { closeCanvasMenus(); selectCanvas(item); }}
+                        >
+                          {item.name}
+                        </button>
+                        <button
+                          type="button"
+                          className="canvas-row-more"
+                          aria-label={`${item.name}更多操作`}
+                          aria-expanded={canvasRowMenu?.item.id === item.id}
+                          onClick={(event) => openCanvasRowMenu(event, item)}
+                        ><CanvasIcon name="More" /></button>
+                      </div>
+                    ))}
+                    {!canvasList.length ? (
+                      <div className="canvas-switcher-row is-active">
+                        <button type="button" className="canvas-switcher-name" onClick={closeCanvasMenus}>
+                          画布 1
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-              <button type="button" aria-label="更多画布操作" aria-expanded={moreOpen} onClick={() => { setMoreOpen(value => !value); setLibraryOpen(false); }} title="更多操作"><CanvasIcon name="More" /></button>
+              <button type="button" className="canvas-project-quick-action" aria-label="整理画布" onClick={() => arrangeNodes()} title="整理画布"><CanvasIcon name="ApartmentOutlined" /></button>
+              <button type="button" className="canvas-project-quick-action" aria-label="画布工具" aria-expanded={moreOpen} onClick={() => { setMoreOpen(value => !value); setLibraryOpen(false); closeCanvasMenus(); }} title="画布工具"><CanvasIcon name="LayoutOutlined" /></button>
             </div>
             <div className="workflow-header-actions">
               {activeStage ? <span className={`workflow-active-stage${activeStage === 'DONE' ? ' is-done' : ''}`}>{activeStage === 'DONE' ? '已完成' : `${activeStage} 阶段`}</span> : null}
@@ -1297,19 +1879,33 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
               <button type="button" className="workflow-run-all-button" aria-label="运行完整工作流" disabled={workflowRunning || !nodes.length} onClick={() => { void runWorkflowPreview(); }} title="运行完整工作流">
                 <CanvasIcon name={workflowRunning ? 'LoadingOutlined' : 'PlayCircleFilled'} spin={workflowRunning} /><span>{workflowRunning ? '执行中' : '运行工作流'}</span>
               </button>
-              <button type="button" className={`workflow-monitor-trigger${runMonitorOpen ? ' active' : ''}`} aria-label="执行监控" aria-pressed={runMonitorOpen} onClick={() => setRunMonitorOpen(value => !value)} title="执行状态与耗时">
-                <CanvasIcon name="DashboardOutlined" />{activeRun ? <i className={`is-${activeRun.status}`} /> : null}
-              </button>
               <button type="button" aria-label="画布助手" className={agentOpen ? 'active canvas-agent-trigger' : 'canvas-agent-trigger'} aria-pressed={agentOpen} onClick={() => setAgentOpen(value => !value)} title="Agent 画布助手"><CanvasIcon name="RobotOutlined" /><span>Agent</span></button>
             </div>
           </header>
+
+          {canvasRowMenu ? createPortal(
+            <div
+              ref={canvasRowMenuRef}
+              className="canvas-row-menu"
+              role="menu"
+              aria-label={`${canvasRowMenu.item.name}操作`}
+              style={{ left: canvasRowMenu.left, top: canvasRowMenu.top }}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <button type="button" role="menuitem" onClick={() => openCanvasInNewWindow(canvasRowMenu.item)}>在新窗口打开</button>
+              <button type="button" role="menuitem" onClick={() => beginCanvasRename(canvasRowMenu.item)}>重命名画布</button>
+              <button type="button" role="menuitem" onClick={() => { void duplicateCanvas(canvasRowMenu.item); }}>复制画布</button>
+              <button type="button" role="menuitem" className="is-danger" onClick={() => deleteCanvas(canvasRowMenu.item)}>删除画布</button>
+            </div>,
+            document.body,
+          ) : null}
 
           {moreOpen ? <div className="canvas-more-menu" role="menu" aria-label="画布操作" onKeyDown={event => {
             if (event.key === 'Escape') {
               event.preventDefault();
               event.stopPropagation();
               setMoreOpen(false);
-              wrapperRef.current?.querySelector<HTMLButtonElement>('button[aria-label="更多画布操作"]')?.focus();
+              wrapperRef.current?.querySelector<HTMLButtonElement>('button[aria-label="画布工具"]')?.focus();
               return;
             }
             if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
@@ -1322,6 +1918,19 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
             items[next]?.focus();
           }}>
             <button type="button" role="menuitem" onClick={() => { void saveWorkflow(); setMoreOpen(false); }}><CanvasIcon name="SaveOutlined" />保存画布<kbd>⌘S</kbd></button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const target = canvasId || canvasList[0]?.id;
+                setMoreOpen(false);
+                if (!target) { message.warning('没有可删除的画布'); return; }
+                console.info('[canvas] more-menu delete', target);
+                canvasApi.remove(target)
+                  .then(() => message.success('当前画布已删除'))
+                  .catch((error) => message.error(`删除失败：${error instanceof Error ? error.message : String(error)}`));
+              }}
+            ><CanvasIcon name="DeleteOutlined" />删除当前画布</button>
             <button type="button" role="menuitem" disabled={!selectedCount} onClick={() => { duplicateSelection(); setMoreOpen(false); }}><CanvasIcon name="CopyOutlined" />复制所选节点<kbd>⌘D</kbd></button>
             <button type="button" role="menuitem" disabled={!selectedCount} onClick={() => { deleteSelection(); setMoreOpen(false); }}><CanvasIcon name="DeleteOutlined" />删除所选节点<kbd>⌫</kbd></button>
             <div className="canvas-menu-divider" />
@@ -1351,6 +1960,7 @@ const VisualCanvasWorkspace = ({ mode, projectId, projectTitle = '未命名工�
             <button type="button" aria-label="选择工具" aria-pressed={activeTool === 'select'} className={activeTool === 'select' ? 'active' : ''} onClick={() => setActiveTool('select')} title="选择节点"><CanvasIcon name="Cursor" /></button>
             <button type="button" aria-label="移动画布" aria-pressed={activeTool === 'pan'} className={activeTool === 'pan' ? 'active' : ''} onClick={() => setActiveTool('pan')} title="移动画布"><CanvasIcon name="Hand" /></button>
             <button type="button" aria-label="连接节点" onClick={() => message.info('拖动节点左右两侧连接点，即可连接节点')} title="连接节点"><CanvasIcon name="NodeIndexOutlined" /></button>
+            <button type="button" aria-label="角色造型室" onClick={openCharacterStudio} title="角色造型室"><CanvasIcon name="Smiley" /></button>
             <button type="button" aria-label="素材与图片" onClick={() => showCreativeLibrary('character')} title="创意资源库"><CanvasIcon name="Cube" /></button>
             <button type="button" aria-label="打开导演台" onClick={() => {
               const existing = nodes.find(node => node.data.kind === 'director');

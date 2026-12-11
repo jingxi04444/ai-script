@@ -29,6 +29,144 @@
   flex: 0 0 auto;
 }
 
+.models-page .models-advanced {
+  margin-top: 14px;
+}
+
+.models-page .models-advanced-toggle {
+  padding: 0;
+  color: var(--text-secondary, #9aa7b4);
+  background: none;
+  border: none;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.models-page .models-advanced-toggle:hover {
+  color: var(--text, #e8eef5);
+}
+
+.models-page .models-advanced .field {
+  margin-top: 10px;
+}
+
+
+/* ---------- 模型标识与参数 ---------- */
+
+.models-page .models-model-input {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.models-page .models-model-input input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.models-page .models-model-input .table-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.models-page .models-params {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+}
+
+.models-page .models-params-head {
+  margin-bottom: 10px;
+  color: var(--text-secondary, #9aa7b4);
+  font-size: 12px;
+}
+
+
+.models-page .models-mapping {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.models-page .models-mapping-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.models-page .models-mapping-label {
+  flex: 0 0 132px;
+  color: var(--text-secondary, #9aa7b4);
+  font-size: 12px;
+}
+
+.models-page .models-mapping-row select,
+.models-page .models-mapping-row input {
+  height: 34px;
+  padding: 0 10px;
+  color: var(--text, #e8eef5);
+  background: rgba(9, 16, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  outline: none;
+  font-size: 12px;
+}
+
+.models-page .models-mapping-row select {
+  flex: 0 0 118px;
+}
+
+.models-page .models-mapping-row input {
+  flex: 1 1 auto;
+  min-width: 160px;
+}
+
+
+
+.models-page .models-param-table {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.models-page .models-param-head,
+.models-page .models-param-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.9fr 78px 96px 60px;
+  gap: 8px;
+  align-items: center;
+}
+
+.models-page .models-param-head {
+  padding: 0 2px;
+  color: var(--text-muted, #6b7a88);
+  font-size: 12px;
+}
+
+.models-page .models-param-row input,
+.models-page .models-param-row select {
+  height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+  color: var(--text, #e8eef5);
+  background: rgba(9, 16, 20, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 8px;
+  outline: none;
+  font-size: 12px;
+}
+
+
+.models-page .models-preset-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 1180px) {
   .models-page .models-provider-table {
     overflow-x: auto;

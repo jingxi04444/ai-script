@@ -20,6 +20,7 @@ import com.aiscript.security.LoginUser;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -227,7 +228,16 @@ public class WorkflowRunServiceImpl implements WorkflowRunService {
                 .eq(AiWorkflowNodeRun::getTenantId, run.getTenantId())
                 .eq(AiWorkflowNodeRun::getWorkflowRunId, run.getId())
                 .orderByAsc(AiWorkflowNodeRun::getCreateTime, AiWorkflowNodeRun::getId));
-            vo.setNodes(nodeRuns.stream().map(this::toNodeVO).toList());
+            // 同一个节点可能因为重试产生多条记录，只展示最新一次尝试
+            Map<String, AiWorkflowNodeRun> latestByNode = new LinkedHashMap<>();
+            for (AiWorkflowNodeRun nodeRun : nodeRuns) {
+                latestByNode.merge(nodeRun.getNodeId(), nodeRun, (left, right) -> {
+                    int leftAttempt = left.getAttempt() == null ? 0 : left.getAttempt();
+                    int rightAttempt = right.getAttempt() == null ? 0 : right.getAttempt();
+                    return rightAttempt >= leftAttempt ? right : left;
+                });
+            }
+            vo.setNodes(latestByNode.values().stream().map(this::toNodeVO).toList());
         }
         return vo;
     }

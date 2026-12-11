@@ -2,6 +2,17 @@ export type CreativeResourceType = 'character' | 'style' | 'effect';
 
 export interface CreativeResourceImage { label: string; url: string }
 
+export interface VoiceProfile {
+  providerId: string;
+  provider?: string;
+  resourceId: string;
+  speakerId: string;
+  displayName: string;
+  model?: string;
+  status?: 'training' | 'ready' | 'failed';
+  origin?: 'preset' | 'clone' | 'design';
+}
+
 export interface CreativeResource {
   id: string;
   code: string;
@@ -16,6 +27,7 @@ export interface CreativeResource {
   prompt: string;
   negativePrompt: string;
   config: Record<string, unknown>;
+  voiceProfile?: VoiceProfile;
   status: 'draft' | 'published';
   sortOrder: number;
   licenseNote: string;

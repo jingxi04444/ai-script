@@ -17,4 +17,5 @@ public class StorageProperties {
     private String region;
     private String publicBaseUrl;
     private String localPath = "/opt/ai-script/uploads";
+    private String frontendPublicPath = "../web/front-web/public";
 }

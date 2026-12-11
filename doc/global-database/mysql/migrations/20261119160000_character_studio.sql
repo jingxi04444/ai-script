@@ -1,0 +1,23 @@
+CREATE TABLE IF NOT EXISTS ai_character_studio_role (
+  id BIGINT NOT NULL COMMENT 'Snowflake 主键',
+  tenant_id INT NOT NULL DEFAULT 1 COMMENT '租户 ID',
+  user_id BIGINT NOT NULL COMMENT '所属用户 ID',
+  source_resource_id BIGINT DEFAULT NULL COMMENT '复制来源：平台角色资源 ID',
+  name VARCHAR(120) NOT NULL COMMENT '角色名称',
+  description VARCHAR(2000) NOT NULL DEFAULT '' COMMENT '角色描述',
+  cover_url VARCHAR(2048) NOT NULL DEFAULT '' COMMENT '当前角色封面',
+  gallery_json JSON NOT NULL COMMENT '角色参考图 [{label,url}]',
+  tags_json JSON NOT NULL COMMENT '角色标签',
+  look_json JSON NOT NULL COMMENT '当前造型、脸部、身材与音色参数',
+  states_json JSON NOT NULL COMMENT '角色状态列表',
+  version INT NOT NULL DEFAULT 1 COMMENT '乐观版本号',
+  status INT NOT NULL DEFAULT 1 COMMENT '1 可用，0 停用',
+  create_by INT DEFAULT NULL,
+  create_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  update_by INT DEFAULT NULL,
+  update_time DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  deleted TINYINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  KEY idx_character_studio_owner (tenant_id, user_id, deleted, update_time),
+  KEY idx_character_studio_source (source_resource_id, deleted)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户角色造型室角色';

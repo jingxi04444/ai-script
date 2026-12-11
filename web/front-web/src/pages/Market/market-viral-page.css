@@ -291,6 +291,42 @@
   background: rgba(19, 23, 20, 0.62);
 }
 
+#root .market-viral-page .market-viral-pagination {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 14px;
+}
+
+#root .market-viral-page .market-viral-pagination .ant-pagination {
+  color: #76837a;
+}
+
+#root .market-viral-page .market-viral-pagination .ant-pagination-item,
+#root .market-viral-page .market-viral-pagination .ant-pagination-prev,
+#root .market-viral-page .market-viral-pagination .ant-pagination-next {
+  border-color: #303a32;
+  background: #171d19;
+}
+
+#root .market-viral-page .market-viral-pagination .ant-pagination-item a,
+#root .market-viral-page .market-viral-pagination .ant-pagination-prev button,
+#root .market-viral-page .market-viral-pagination .ant-pagination-next button {
+  color: #8c9a90;
+}
+
+#root .market-viral-page .market-viral-pagination .ant-pagination-item-active {
+  border-color: rgba(143, 229, 154, 0.48);
+  background: rgba(143, 229, 154, 0.1);
+}
+
+#root .market-viral-page .market-viral-pagination .ant-pagination-item-active a {
+  color: #b9f3c0;
+}
+
+#root .market-viral-page .market-viral-pagination .ant-pagination-disabled button {
+  color: #48534b;
+}
+
 #root .market-viral-page .market-viral-list-head,
 #root .market-viral-page .market-viral-item {
   display: grid;
@@ -738,6 +774,28 @@ html[data-color-mode='light'] #root .market-viral-page .market-viral-list {
   border-color: #d9dfd8;
   background: rgba(255, 255, 252, 0.78);
   box-shadow: 0 8px 24px rgba(36, 62, 43, 0.035);
+}
+
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-item,
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-prev,
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-next {
+  border-color: #d5ddd5;
+  background: #fff;
+}
+
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-item a,
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-prev button,
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-next button {
+  color: #5d6b61;
+}
+
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-item-active {
+  border-color: #9bcea2;
+  background: #edf7ef;
+}
+
+html[data-color-mode='light'] #root .market-viral-page .market-viral-pagination .ant-pagination-item-active a {
+  color: #246f3b;
 }
 
 html[data-color-mode='light'] #root .market-viral-page .market-viral-searchbar input,

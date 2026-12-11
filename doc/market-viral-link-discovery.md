@@ -111,6 +111,8 @@ Skill 注册码为 `market.category-viral-search`，也可以作为画布节点�
 
 ### 后台获取 Cookie
 
+完整的图文步骤见 [小红书 Cookie 获取与更新指南](./xiaohongshu-cookie-guide.md)。
+
 获取方式参考上游 [DouYin_Spider](https://github.com/cv-cat/DouYin_Spider) 与
 [Spider_XHS](https://github.com/cv-cat/Spider_XHS)，统一从桌面 Chrome 中真实登录后的
 请求头复制完整 Cookie。管理后台「市场采集」页面的每个平台卡片都提供“获取说明”入口。
@@ -128,7 +130,7 @@ Skill 注册码为 `market.category-viral-search`，也可以作为画布节点�
 1. 使用桌面 Chrome 登录 `https://www.xiaohongshu.com/`。
 2. 按 F12，打开 Network -> Fetch/XHR，刷新页面或搜索一次品类。
 3. 找到包含 `/api/sns/web/` 的请求。
-4. 在 Request Headers 中复制完整 Cookie，必须包含服务端签发的 `web_session`。
+4. 在 Request Headers 中复制完整 Cookie，必须同时包含 `a1` 和服务端签发的 `web_session`。
 5. 回到后台粘贴、保存并点击“检测 Cookie”。
 
 Cookie 过期后必须重新登录并替换完整值，不要只修改 `UIFID`、`a1`、`web_id`

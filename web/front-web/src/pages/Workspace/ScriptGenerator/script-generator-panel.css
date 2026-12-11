@@ -1196,7 +1196,7 @@
 .script-mode-viral .script-config-fields {
   width: 100%;
   max-width: 1200px;
-  grid-template-columns: minmax(180px, 0.9fr) minmax(150px, 0.65fr) minmax(240px, 1.2fr) minmax(260px, 1.2fr);
+  grid-template-columns: minmax(180px, 0.9fr) minmax(150px, 0.65fr) minmax(240px, 1.2fr);
   gap: 18px;
 }
 
@@ -1208,16 +1208,9 @@
 }
 
 .script-mode-viral .script-config-fields .ant-select,
-.script-mode-viral .script-config-fields label > button,
-.script-mode-viral .product-frame-upload .ant-upload button {
+.script-mode-viral .script-config-fields label > button {
   width: 100%;
   max-width: none;
-  height: 34px !important;
-  min-height: 34px !important;
-}
-
-.script-mode-viral .script-config-fields .product-frame-control,
-.script-mode-viral .script-config-fields .product-frame-picker-trigger {
   height: 34px !important;
   min-height: 34px !important;
 }
@@ -1237,11 +1230,64 @@
   box-shadow: none !important;
 }
 
-.script-mode-viral .script-config-fields > label:nth-child(n) .ant-select,
-.script-mode-viral .script-config-fields > label:nth-child(n) .ant-upload {
+.script-mode-viral .script-config-fields > label .ant-select {
   width: 100%;
   min-width: 0;
   max-width: none;
+}
+
+.script-custom-requirements {
+  display: grid;
+  gap: 6px;
+  color: var(--text-primary, #f2f5f3);
+  font-size: 12px;
+  font-weight: 760;
+}
+
+.script-custom-requirements small {
+  margin-inline-start: 4px;
+  color: var(--text-secondary, #a2b1b4);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.script-custom-requirements textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 62px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--border-color, #465258);
+  border-radius: 7px;
+  background: var(--input-bg, #1c1e20);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.6;
+}
+
+.script-custom-requirements textarea::placeholder {
+  color: var(--text-secondary, #a2b1b4);
+}
+
+.script-custom-requirements textarea:focus {
+  outline: 2px solid var(--primary-color, #87d66b);
+  outline-offset: 1px;
+}
+
+html[data-color-mode='light'] .script-custom-requirements {
+  color: #1f262a;
+}
+
+html[data-color-mode='light'] .script-custom-requirements textarea {
+  border-color: #c9d2d6;
+  background: #fff;
+}
+
+html[data-color-mode='light'] .script-custom-requirements small,
+html[data-color-mode='light'] .script-custom-requirements textarea::placeholder {
+  color: #536269;
 }
 
 .script-config-panel header {
@@ -1308,7 +1354,6 @@
 .script-config-fields label:nth-child(1) .ant-select { max-width: 160px; }
 .script-config-fields label:nth-child(2) .ant-select { max-width: 120px; }
 .script-config-fields label:nth-child(3) .ant-select { max-width: 230px; }
-.script-config-fields label:nth-child(4) .ant-upload { max-width: 240px; }
 
 .script-config-fields .ant-select:hover,
 .script-config-fields .ant-select-focused,
@@ -1378,56 +1423,6 @@
 
 .script-config-fields .ant-select-arrow {
   color: #eef5f6;
-}
-
-.script-config-fields .ant-upload {
-  display: block;
-  width: 100%;
-}
-
-.product-frame-upload .ant-upload button {
-  width: 100%;
-  height: 28px !important;
-  min-height: 28px !important;
-  display: grid !important;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
-  align-items: center;
-  justify-content: initial !important;
-  gap: 7px;
-  padding: 0 9px;
-  border: 1px dashed rgba(126, 150, 164, 0.36) !important;
-  border-radius: 7px;
-  background: #1c1e20 !important;
-  color: #dce7e9 !important;
-  line-height: 1;
-}
-
-.product-frame-upload .ant-upload button > svg {
-  color: #dce7e9 !important;
-  font-size: 14px;
-}
-
-.product-frame-upload .ant-upload button strong {
-  min-width: 0;
-  overflow: hidden;
-  color: #eef5f6;
-  font-size: 12px;
-  font-weight: 650;
-  line-height: 26px;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.product-frame-upload .ant-upload button small {
-  display: block;
-  color: #8fa3aa;
-  font-size: 9px;
-  font-weight: 560;
-  line-height: 26px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .generate-script-button {
@@ -4148,7 +4143,7 @@
   }
 
   .script-mode-viral .script-config-fields {
-    grid-template-columns: repeat(2, minmax(220px, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -4232,10 +4227,10 @@
   height: 100%;
   min-height: 0;
   display: grid;
-  grid-template-rows: 44px 48px minmax(310px, 1fr) 42px 52px minmax(58px, auto);
+  grid-template-rows: 44px 48px minmax(310px, 1fr) 42px auto minmax(58px, auto);
   gap: 10px;
   padding: 0 24px 16px 16px;
-  overflow: hidden;
+  overflow-y: auto;
   color: #f5f7f7;
   background: transparent;
 }
@@ -4715,6 +4710,8 @@
 }
 
 .template-config-panel {
+  display: grid;
+  gap: 10px;
   min-height: 0;
   padding: 0;
   border: 0;
@@ -4724,8 +4721,8 @@
 }
 
 .template-config-grid {
-  height: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 18px;
@@ -4733,8 +4730,8 @@
 }
 
 .template-config-grid label {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 1 1 170px;
+  min-width: min(100%, 170px);
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
   align-items: center;
@@ -4745,10 +4742,7 @@
   letter-spacing: 0;
 }
 
-.template-config-grid label:nth-child(1) { flex-basis: 320px; }
-.template-config-grid label:nth-child(2) { flex-basis: 230px; }
-.template-config-grid label:nth-child(3) { flex-basis: 430px; }
-.template-config-grid label:nth-child(4) { flex: 0 0 230px; }
+.template-config-grid label:last-child { flex-grow: 1.4; }
 
 .template-config-grid .ant-select {
   width: 100%;
@@ -4791,32 +4785,6 @@
   padding-inline-end: 0 !important;
 }
 
-.template-upload-field .ant-upload {
-  display: block;
-  width: 100%;
-}
-
-.template-upload-field button {
-  width: 150px;
-  min-width: 150px;
-  height: 32px;
-  min-height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 0 12px;
-  border: 1px dashed rgba(126, 150, 164, 0.36);
-  border-radius: 6px;
-  background: #1c1e20 !important;
-  color: #dce7e9 !important;
-  font-size: 12px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.template-upload-field button strong,
-.template-upload-field button small,
 .original-upload-field button strong,
 .original-upload-field button small {
   display: block;
@@ -4825,7 +4793,6 @@
   white-space: nowrap;
 }
 
-.template-upload-field button small,
 .original-upload-field button small {
   color: #8fa3aa;
   font-size: 10px;
@@ -5307,7 +5274,7 @@
 
 @media (max-height: 820px) {
   .script-template-page {
-    grid-template-rows: 38px 42px minmax(276px, 1fr) 36px 46px minmax(48px, auto);
+    grid-template-rows: 38px 42px minmax(276px, 1fr) 36px auto minmax(48px, auto);
     gap: 8px;
     padding-bottom: 10px;
   }
@@ -5364,8 +5331,7 @@
     height: 32px;
   }
 
-  .template-config-grid .ant-select,
-  .template-upload-field button {
+  .template-config-grid .ant-select {
     height: 30px;
     min-height: 30px;
   }
@@ -5378,7 +5344,7 @@
 
 @media (max-height: 700px) {
   .script-template-page {
-    grid-template-rows: 34px 36px minmax(238px, 1fr) 34px 42px 42px;
+    grid-template-rows: 34px 36px minmax(238px, 1fr) 34px auto 42px;
     gap: 6px;
     padding-bottom: 8px;
   }
@@ -5724,38 +5690,6 @@
   border: 1px solid rgba(239, 91, 91, 0.42) !important;
   background: rgba(205, 62, 62, 0.1) !important;
   color: #ff8585 !important;
-}
-
-.script-config-fields .product-frame-field {
-  align-self: end;
-}
-
-.script-config-fields .product-frame-control {
-  height: 28px;
-}
-
-.script-config-fields .product-frame-remove {
-  min-width: 32px;
-  width: 32px;
-  height: 28px;
-  min-height: 28px;
-  padding: 0;
-}
-
-.script-config-fields .product-frame-remove span {
-  display: none;
-}
-
-.template-config-grid .product-frame-field {
-  flex: 0 0 280px;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  gap: 12px;
-}
-
-.template-config-grid .product-frame-picker-trigger {
-  width: 100%;
-  min-width: 0;
 }
 
 .original-config-grid .product-frame-field {

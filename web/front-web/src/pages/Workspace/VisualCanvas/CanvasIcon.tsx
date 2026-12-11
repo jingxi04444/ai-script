@@ -69,6 +69,7 @@ import { MagnifyingGlass } from '@phosphor-icons/react/dist/csr/MagnifyingGlass'
 import { Pause } from '@phosphor-icons/react/dist/csr/Pause';
 import { SkipBack } from '@phosphor-icons/react/dist/csr/SkipBack';
 import { Diamond } from '@phosphor-icons/react/dist/csr/Diamond';
+import { Smiley } from '@phosphor-icons/react/dist/csr/Smiley';
 import OpenAIOutlined from '@ant-design/icons/OpenAIOutlined';
 
 const icons = {
@@ -162,6 +163,7 @@ const icons = {
   SkipBack: SkipBack,
   Diamond: Diamond,
   Note: NotePencil,
+  Smiley: Smiley,
 };
 
 interface CanvasIconProps extends HTMLAttributes<HTMLSpanElement> {

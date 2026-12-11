@@ -5,6 +5,28 @@ import { DEFAULT_PAGE_SIZE, EmptyState, Modal, PageHeader, Pagination, StatusBad
 import { useAdminShell } from '../../components/Layout/adminShell';
 import { optionalNumberFromInput } from '../../utils/form';
 
+
+/** shot_prompt 场景的默认模板，新建时自动预填，避免漏掉输出约定 */
+const SHOT_PROMPT_TEMPLATE = {
+  systemPrompt: `你是商业短视频的分镜师，需要为每个镜头写两段提示词，只输出 JSON 数组，不要解释、不要 Markdown 代码块：
+[{"number":1,"imagePrompt":"...","videoPrompt":"..."}]
+
+imagePrompt（分镜提示词）：以脚本列为依据展开，顺序为 景别+运镜 → 主体动作与表情 → 环境陈设 → 台词口型 → 卖点（无卖点则不提），不少于 3 句、80 字。
+videoPrompt（视频运动提示词）：必须按下面结构输出，用 --- 分段：
+出场角色：@角色名，身高体型，外观服饰
+---
+背景场景：@场景名，空间与陈设；@道具名，尺寸材质
+---
+参考图使用规则：角色/场景/道具三条（只参考形象或结构，不参考角度构图，多视图需保持逻辑一致）
+---
+动作与运镜：2–3 句，起幅机位→运动方式→落幅；起始姿态→动作过程→结束状态；节奏与时长
+---
+约束：与参考图一致、不生成多余文字水印变形、符合真实物理透视
+
+只能引用给定的参考资产名称，写成 @资产名，不得自创或改写；没有资产时不要出现 @。`,
+  userPrompt: '',
+};
+
 type PromptForm = Partial<PromptTemplate>;
 
 const emptyForm: PromptForm = {
@@ -54,6 +76,16 @@ const PromptTemplatesPage = ({
   const [editing, setEditing] = useState<PromptTemplate | null>(null);
   const [form, setForm] = useState<PromptForm>(emptyForm);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+
+  const fillTemplate = (value: Partial<PromptForm>) => {
+    const next = { ...value };
+    if (String(next.sceneCode || '') === 'shot_prompt' && !next.systemPrompt) {
+      next.systemPrompt = SHOT_PROMPT_TEMPLATE.systemPrompt;
+      next.userPrompt = SHOT_PROMPT_TEMPLATE.userPrompt;
+      next.responseSchema = '{"type":"array"}';
+    }
+    return next;
+  };
 
   const load = async () => {
     setLoading(true);
@@ -169,14 +201,14 @@ const PromptTemplatesPage = ({
       <Modal
         open={editorOpen}
         title={editing ? (briefMode ? '编辑 Brief 检测提示词' : '编辑 Prompt 模板') : (briefMode ? '新增 Brief 检测提示词' : '新增 Prompt 模板')}
-        description={fixedSceneCode ? `这里的内容直接用于 ${fixedSceneCode} 场景，场景编码不可修改。` : '可在这里查看和修改系统提示词、用户提示词和响应 Schema。Brief 检测接口使用 sceneCode=brief_detect。'}
+        description={fixedSceneCode ? `这里的内容直接用于 ${fixedSceneCode} 场景，场景编码不可修改。` : '可在这里查看和修改系统提示词、用户提示词和响应 Schema。Brief 检测接口使用 sceneCode=brief_detect；画布脚本节点的「合成提示词」使用 sceneCode=shot_prompt（一次调用同时产出分镜提示词与视频运动提示词）。'}
         onClose={() => setEditorOpen(false)}
         size="lg"
         footer={<><button className="modal-btn" type="button" onClick={() => setEditorOpen(false)}>取消</button><button className="modal-btn primary" type="button" onClick={save}><Save size={16} />保存</button></>}
       >
         <div className="field-grid">
           <label className="field"><span>模板名称</span><input value={form.templateName || ''} onChange={(e) => setForm({ ...form, templateName: e.target.value })} placeholder="例如：Brief检测与重构Prompt" /></label>
-          <label className="field"><span>场景编码</span><input value={form.sceneCode || ''} readOnly={Boolean(fixedSceneCode)} onChange={(e) => setForm({ ...form, sceneCode: e.target.value })} placeholder="brief_detect" /></label>
+          <label className="field"><span>场景编码</span><input value={form.sceneCode || ''} readOnly={Boolean(fixedSceneCode)} onChange={(e) => setForm(fillTemplate({ ...form, sceneCode: e.target.value }))} placeholder="brief_detect / shot_prompt" /></label>
           <label className="field"><span>版本</span><input value={form.versionNo || ''} onChange={(e) => setForm({ ...form, versionNo: e.target.value })} placeholder="v1" /></label>
           <label className="field"><span>状态</span><input type="number" value={form.status ?? ''} onChange={(e) => setForm({ ...form, status: optionalNumberFromInput(e.target.value) })} placeholder="1启用 / 0禁用" /></label>
           <label className="field"><span>Provider ID</span><input value={form.providerId || ''} onChange={(e) => setForm({ ...form, providerId: e.target.value })} placeholder="可选" /></label>

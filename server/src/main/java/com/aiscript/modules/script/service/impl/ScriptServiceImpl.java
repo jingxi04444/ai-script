@@ -1170,6 +1170,10 @@ public class ScriptServiceImpl implements ScriptService {
         );
         String contentContext = buildScriptContentContext(dto, productInfo, templateText, userPrompt, formatInfo);
         String isolationRule = generationIsolationRule(dto.getType());
+        if (StringUtils.hasText(userPrompt) && ("viral".equals(dto.getType()) || "template".equals(dto.getType()))) {
+            isolationRule += "\n【用户补充要求】将用户补充要求落实到口播、各镜头的画面描述和分镜提示词。"
+                + "目标人群、出镜人数和出镜范围等要求优先于参考或模板中的创作设定，同时遵循产品事实、脚本格式和时长。";
+        }
         TitlePromptRules titlePromptRules = titlePromptRules(variables);
         String executableShotRule = "\n\n【分镜 AI 提示词列（必须执行）】如果输出分镜或拍摄表格，每一行必须在‘画面内容/画面描述’之后增加‘提示词’列。提示词不是重复画面描述，应写为可直接交给图片或视频模型的执行指令：明确主体与场景、动作、景别、机位和运镜；锁定本次产品 Brief 的型号、外观、结构、包装文字与 Logo，出现人物时锁定身份和服饰；注明不得添加无关产品、文字、水印或畸形。镜头之间保持产品、人物与风格一致。不要凭空编造未提供的产品外观细节。";
         String modelSystemPrompt = renderedPrompt.getSystemPrompt() + "\n\n" + isolationRule + titlePromptRules.generationRule() + executableShotRule;
@@ -1316,8 +1320,8 @@ public class ScriptServiceImpl implements ScriptService {
 
     private String generationIsolationRule(String type) {
         return switch (StringUtils.hasText(type) ? type : "original") {
-            case "viral" -> "【生成模式隔离规则】本次是爆款复刻，只能使用本次请求提供的参考文案、结构分析和产品 Brief；不得调用模板库脚本或其他历史脚本。";
-            case "template" -> "【生成模式隔离规则】本次是模板生成，只能使用本次明确选择的模板和产品 Brief；不得调用其他模板或其他历史脚本。";
+            case "viral" -> "【生成模式隔离规则】本次是爆款复刻，只能使用本次请求提供的参考文案、结构分析、产品 Brief 和用户补充要求；不得调用模板库脚本或其他历史脚本。";
+            case "template" -> "【生成模式隔离规则】本次是模板生成，只能使用本次明确选择的模板、产品 Brief 和用户补充要求；不得调用其他模板或其他历史脚本。";
             default -> "【原创隔离规则】本次必须从零原创，只能使用用户本次提示词、所选产品 Brief、脚本配置和本次上传画面解析内容。禁止读取、模仿、改写、复述模板库脚本、爆款参考文案或任何历史脚本；即使请求中意外携带模板或参考字段也必须忽略。";
         };
     }

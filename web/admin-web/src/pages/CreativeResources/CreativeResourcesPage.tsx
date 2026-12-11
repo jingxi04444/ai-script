@@ -1,19 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { AlertCircle, ArrowDownUp, CheckCircle2, Copy, Edit3, Eye, EyeOff, Film, Layers, Loader2, Palette, Plus, RefreshCcw, Search, Sparkles, Trash2, Users } from 'lucide-react';
+import { AlertCircle, ArrowDownUp, CheckCircle2, Copy, Edit3, Eye, EyeOff, Film, Layers, Loader2, Palette, Plus, RefreshCcw, Search, Sparkles, Shirt, Trash2, Users } from 'lucide-react';
 import { creativeResourceApi, type CreativeResource, type CreativeResourceStatus, type CreativeResourceType } from '../../api/creativeResource';
 import type { PageResult } from '../../api';
 import { EmptyState, Modal, Pagination } from '../../components/common/AdminUI';
 import { useAdminShell } from '../../components/Layout/adminShell';
 import CreativeResourceCover from './CreativeResourceCover';
+import OutfitBatchUpload from './OutfitBatchUpload';
 import CharacterResourceSetSummary from './CharacterResourceSetSummary';
 import { characterResourceViews } from './characterReferenceSet';
-import { createCreativeResourceForm, creativeResourceError, creativeResourcePayload, creativeTypeDescriptions, creativeTypeLabels } from './creativeResourceForm';
+import { createCreativeResourceForm, creativeResourceError, creativeResourcePayload, creativeTypeDescriptions, creativeTypeLabels, outfitCategories } from './creativeResourceForm';
 import './creative-resources.css';
 
 const CreativeResourceEditor = lazy(() => import('./CreativeResourceEditor'));
 const CharacterResourcePreview = lazy(() => import('./CharacterResourcePreview'));
-const types = [{ type: 'character', icon: Users, english: 'CHARACTERS' }, { type: 'style', icon: Palette, english: 'STYLES' }, { type: 'effect', icon: Sparkles, english: 'EFFECTS' }] as const;
+const types = [{ type: 'character', icon: Users, english: 'CHARACTERS' }, { type: 'style', icon: Palette, english: 'STYLES' }, { type: 'effect', icon: Sparkles, english: 'EFFECTS' }, { type: 'outfit', icon: Shirt, english: 'OUTFITS' }] as const;
 interface Filters { keyword: string; category: string; status: CreativeResourceStatus | '' }
 interface EditorState { key: number; resource?: CreativeResource; duplicate?: boolean }
 const emptyFilters: Filters = { keyword: '', category: '', status: '' };
@@ -22,7 +23,7 @@ export default function CreativeResourcesPage() {
   const { notify } = useAdminShell();
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedType = searchParams.get('type');
-  const type: CreativeResourceType = requestedType === 'style' || requestedType === 'effect' ? requestedType : 'character';
+  const type: CreativeResourceType = requestedType === 'style' || requestedType === 'effect' || requestedType === 'outfit' ? requestedType : 'character';
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [applied, setApplied] = useState<Filters>(emptyFilters);
   const [page, setPage] = useState(1);
@@ -30,6 +31,7 @@ export default function CreativeResourcesPage() {
   const [data, setData] = useState<PageResult<CreativeResource> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [outfitUploadOpen, setOutfitUploadOpen] = useState(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [characterPreview, setCharacterPreview] = useState<CreativeResource | null>(null);
   const [removeTarget, setRemoveTarget] = useState<CreativeResource | null>(null);
@@ -89,11 +91,11 @@ export default function CreativeResourcesPage() {
     } catch (cause) { if (mounted.current) notify(creativeResourceError(cause, '删除失败，请重试')); }
     finally { operationRef.current = false; if (mounted.current) setBusyId(''); }
   };
-  const categories = [...new Set((data?.list || []).map(item => item.category).filter(Boolean))];
+  const categories = type === 'outfit' ? outfitCategories : [...new Set((data?.list || []).map(item => item.category).filter(Boolean))];
   const hasFilters = Boolean(applied.keyword || applied.category || applied.status);
 
   return <div className="creative-resources-page">
-    <header className="creative-page-header"><div><span className="creative-eyebrow"><Layers size={14} /> PLATFORM CREATIVE LIBRARY</span><h2>创意资源库<span>把好创意，变成可复用的资源。</span></h2><p>统一维护角色、视觉风格与特效，发布后供用户在画布中选择引用。</p></div><button type="button" className="toolbar-btn primary" onClick={() => openEditor()}><Plus size={17} />新建{creativeTypeLabels[type]}</button></header>
+    <header className="creative-page-header"><div><span className="creative-eyebrow"><Layers size={14} /> PLATFORM CREATIVE LIBRARY</span><h2>创意资源库<span>把好创意，变成可复用的资源。</span></h2><p>维护角色、服装、视觉风格和特效。已发布的服装在角色造型室可选。</p></div><div className="creative-page-actions">{type === 'outfit' ? <button type="button" className="toolbar-btn" onClick={() => setOutfitUploadOpen(true)}>批量上传</button> : null}<button type="button" className="toolbar-btn primary" onClick={() => openEditor()}><Plus size={17} />新建{creativeTypeLabels[type]}</button></div></header>
 
     <nav className="creative-type-tabs" aria-label="资源类型">{types.map(item => <button type="button" key={item.type} className={type === item.type ? 'active' : ''} aria-pressed={type === item.type} onClick={() => switchType(item.type)}><span className="creative-type-icon"><item.icon size={21} /></span><span><strong>{creativeTypeLabels[item.type]}</strong><small>{item.english}</small></span>{type === item.type ? <i /> : null}</button>)}</nav>
 
@@ -117,6 +119,7 @@ export default function CreativeResourcesPage() {
       {data && !loading && !error ? <div className="creative-pagination"><label>每页<select aria-label="每页资源数" value={pageSize} onChange={event => { setPageSize(Number(event.target.value)); setPage(1); }}><option value={12}>12 条</option><option value={24}>24 条</option><option value={48}>48 条</option></select></label><Pagination page={page} pageSize={pageSize} total={data.total} onChange={setPage} /></div> : null}
     </section>
 
+    {outfitUploadOpen ? <OutfitBatchUpload onClose={() => setOutfitUploadOpen(false)} onImported={() => { void load(); }} /> : null}
     {editor ? <Suspense fallback={<div className="creative-editor-loading" role="status"><Loader2 size={22} className="creative-spin" />正在打开资源编辑器…</div>}><CreativeResourceEditor key={editor.key} type={type} resource={editor.resource} duplicate={editor.duplicate} onClose={() => setEditor(null)} onSaved={saved => { setEditor(null); notify(saved.status === 'published' ? '资源已保存并发布' : '草稿已保存'); if (saved.type !== type) switchType(saved.type); else void load(); }} /></Suspense> : null}
     {characterPreview ? <Suspense fallback={<div className="creative-editor-loading" role="status"><Loader2 size={22} className="creative-spin" />正在打开角色套图…</div>}><CharacterResourcePreview name={characterPreview.name} gallery={characterPreview.gallery || []} onClose={() => setCharacterPreview(null)} onEdit={() => { openEditor(characterPreview); setCharacterPreview(null); }} /></Suspense> : null}
     <Modal open={Boolean(removeTarget)} title="移除这个资源？" description="资源将从平台公共目录中移除，不会删除文件存储中的原始素材。" onClose={() => { if (!busyId) setRemoveTarget(null); }} size="sm" closeOnBackdrop={!busyId} footer={<><button type="button" className="toolbar-btn" disabled={Boolean(busyId)} onClick={() => setRemoveTarget(null)}>保留资源</button><button type="button" className="toolbar-btn creative-danger-button" disabled={Boolean(busyId)} onClick={() => { void remove(); }}>{busyId ? <Loader2 size={15} className="creative-spin" /> : <Trash2 size={15} />}确认删除</button></>}><p className="creative-delete-copy">{removeTarget?.name}</p></Modal>

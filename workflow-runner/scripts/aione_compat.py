@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import inspect
+import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -70,7 +72,9 @@ def patch_xhs_instance_loader() -> None:
             sys.path.insert(0, module_path)
         try:
             from xhs_utils.xhs_pc import XHSPcAuth
+            from xhs_utils.xhs_pc import params as xhs_params
 
+            xhs_params.generate_x_rap_param = generate_x_rap_param_with_diagnostics
             module = aione_invoke._load_module(endpoint.source_file)
             owner = getattr(module, endpoint.class_name)
             target = getattr(owner(XHSPcAuth.from_cookie(cookie.value)), endpoint.function_name)
@@ -115,6 +119,44 @@ def patch_xhs_instance_loader() -> None:
 
     aione_invoke.invoke_endpoint = invoke_with_xhs_auth
     aione_cli_main.invoke_endpoint = invoke_with_xhs_auth
+
+
+def generate_x_rap_param_with_diagnostics(
+    api: str,
+    data,
+    app_id: str | None = None,
+    fingerprint_hex: str = "",
+) -> str:
+    from xhs_utils.xhs_pc import params as xhs_params
+
+    rap_cli = os.path.join(os.path.dirname(xhs_params.__file__), "js", "rap_cli.js")
+    body = data if isinstance(data, str) else json.dumps(data or {}, ensure_ascii=False)
+    arguments = ["node", rap_cli, api, body]
+    if app_id:
+        arguments.append(app_id)
+    elif fingerprint_hex:
+        arguments.append("")
+    if fingerprint_hex:
+        arguments.append(fingerprint_hex)
+    try:
+        process = subprocess.run(
+            arguments,
+            capture_output=True,
+            text=True,
+            cwd=os.path.dirname(rap_cli),
+            timeout=30,
+            encoding="utf-8",
+            errors="replace",
+        )
+    except (OSError, subprocess.TimeoutExpired) as exception:
+        raise RuntimeError(f"JS x-rap-param 生成失败：{exception}") from exception
+    output = (process.stdout or "").strip()
+    if process.returncode == 0 and output.startswith("ByQ"):
+        return output
+    detail = (process.stderr or process.stdout or "").strip()
+    raise RuntimeError(
+        f"JS x-rap-param 生成失败：{detail[:500] or 'Node 未返回有效结果'}"
+    )
 
 
 def run() -> int:

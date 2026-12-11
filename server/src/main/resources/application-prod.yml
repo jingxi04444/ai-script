@@ -121,12 +121,13 @@ app:
   storage:
     provider: ${STORAGE_PROVIDER:aliyun-oss}  # 文件存储服务商
     endpoint: ${STORAGE_ENDPOINT:oss-cn-hangzhou.aliyuncs.com}  # 存储 Endpoint
-    bucket: ${STORAGE_BUCKET:rxbtanhua}  # 存储空间名
+    bucket: ${STORAGE_BUCKET:datalefoss}  # 存储空间名
     access-key: ${STORAGE_ACCESS_KEY:}  # 存储 AccessKey
     secret-key: ${STORAGE_SECRET_KEY:}  # 存储 SecretKey
     region: ${STORAGE_REGION:cn-hangzhou}  # 存储 Region
     public-base-url: ${STORAGE_PUBLIC_BASE_URL:}  # 文件公开访问基础 URL
     local-path: ${STORAGE_LOCAL_PATH:/opt/ai-script/uploads}  # provider=local 时本地保存路径
+    frontend-public-path: ${FRONTEND_PUBLIC_PATH:../web/front-web/public}
 
   # OCR 图文识别
   ocr:

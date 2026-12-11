@@ -4,7 +4,7 @@
 .creative-page-header h2 { display: flex; align-items: center; gap: 20px; margin: 10px 0; font-size: 27px; font-weight: 650; letter-spacing: -.03em; }
 .creative-page-header h2 > span { padding-left: 20px; border-left: 1px solid var(--line-strong); color: var(--text-soft); font-size: 13px; font-weight: 400; letter-spacing: 0; }
 .creative-page-header p { margin: 0; color: var(--text-muted); font-size: 12px; }
-.creative-type-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.creative-type-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .creative-type-tabs > button { position: relative; display: flex; align-items: center; gap: 14px; padding: 19px 22px; border: 1px solid var(--line); border-radius: 12px; background: #111b20; color: var(--text-soft); text-align: left; transition: border-color 160ms, background 160ms; }
 .creative-type-tabs > button:hover { border-color: #527366; }
 .creative-type-tabs > button.active { border-color: #537b61; background: #17271f; color: #f2f8f0; }
@@ -149,3 +149,35 @@
 @media (max-width: 900px) { .creative-editor { width: 100vw; } .creative-editor-body { grid-template-columns: 210px minmax(0, 1fr); } .creative-editor-fields { padding: 22px; } .creative-editor-preview { padding: 22px 15px; } }
 @media (max-width: 620px) { .creative-editor-preview { display: none; } .creative-editor-body { grid-template-columns: 1fr; } .creative-editor-header { padding: 18px; } .creative-editor-fields { padding: 18px; } .creative-form-grid { grid-template-columns: 1fr; } .creative-editor-footer { padding: 12px; flex-wrap: wrap; } .creative-editor-footer > div { flex-basis: 100%; } }
 @media (prefers-reduced-motion: reduce) { .creative-spin { animation-duration: 2.5s; } .creative-resource-card, .creative-type-tabs > button, .creative-preview-overlay { transition: none; } }
+
+.creative-page-actions,
+.creative-outfit-import-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.creative-outfit-import,
+.creative-outfit-import label {
+  display: grid;
+  gap: 8px;
+}
+
+.creative-outfit-import {
+  gap: 14px;
+}
+
+.creative-outfit-import p,
+.creative-outfit-import li,
+.creative-outfit-import small {
+  font-size: 13px;
+}
+
+.creative-outfit-import ul {
+  max-height: 180px;
+  overflow: auto;
+  padding-inline-start: 20px;
+  list-style: disc;
+}

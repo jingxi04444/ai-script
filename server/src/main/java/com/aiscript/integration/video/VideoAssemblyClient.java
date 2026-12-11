@@ -5,4 +5,8 @@ import java.util.Map;
 
 public interface VideoAssemblyClient {
     Map<String, Object> assemble(List<String> clipUrls, Map<String, Object> options);
+
+    default String trimVideo(String videoUrl, double seconds) {
+        return videoUrl;
+    }
 }

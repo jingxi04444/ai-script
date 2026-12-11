@@ -2,11 +2,11 @@ import type { WorkflowNodeData, WorkflowNodeKind } from '../types/workflow';
 
 export type FrameRole = 'firstFrame' | 'lastFrame';
 const visuals: WorkflowNodeKind[] = ['character', 'style', 'scene', 'product', 'director', 'image', 'result'];
-const audioInputs: WorkflowNodeKind[] = ['text', 'storyboard', 'scriptGenerator', 'prompt', 'music', 'voice'];
+const audioInputs: WorkflowNodeKind[] = ['text', 'storyboard', 'scriptGenerator', 'prompt', 'audio', 'music', 'voice'];
 const allInputs: WorkflowNodeKind[] = [...visuals, ...audioInputs, 'effect', 'categorySkill', 'batchMaterial', 'video', 'editor', 'export'];
 
 export function referenceKinds(kind: WorkflowNodeKind | undefined, mode: 'reference' | 'mark', role?: FrameRole) {
-  return new Set<WorkflowNodeKind>(mode === 'mark' ? ['character', 'scene', 'product', 'image', 'result'] : role ? visuals : kind === 'music' || kind === 'voice' ? audioInputs : allInputs);
+  return new Set<WorkflowNodeKind>(mode === 'mark' ? ['character', 'scene', 'product', 'image', 'result'] : role ? visuals : kind === 'audio' || kind === 'music' || kind === 'voice' ? audioInputs : allInputs);
 }
 
 /** Keep labels in selection order, not graph order; preserve the opposite video frame role. */

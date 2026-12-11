@@ -32,7 +32,12 @@ class SimulatedSkill(Skill):
         if self.kind in {"video", "batchMaterial"}:
             return {**base, "assetUrl": "/demo-media/skincare-demo.mp4", "count": config.get("batchSize", 1)}
         if self.kind == "voice":
-            return {**base, "voice": config.get("voice", "年轻女声·清透"), "durationSeconds": 6.2}
+            voice = str(config.get("voice") or "zh-CN-XiaoxiaoNeural")
+            text = str(config.get("text") or config.get("prompt") or "")
+            synthesized = _synthesize_voice(voice, text)
+            if synthesized:
+                return {**base, "voice": voice, "assetUrl": synthesized.get("url"), "durationSeconds": 6.2}
+            return {**base, "voice": voice, "durationSeconds": 6.2}
         if self.kind in {"editor", "export"}:
             return {**base, "outputCount": config.get("outputCount", 1), "status": "assembled"}
         return base

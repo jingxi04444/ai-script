@@ -69,6 +69,51 @@ test('deleting a video frame source clears only affected roles and preserves oth
   assert.equal(cleaned[1].data.lastFrameNodeId, 'b');
   assert.deepEqual(cleaned[1].data.referenceLabels, ['尾帧']);
 });
+
+test('script shot batches create one grouped storyboard and video node per shot number', () => {
+  const shots = Array.from({ length: 10 }, (_, index) => ({
+    number: index + 1,
+    scene: `产品主角在客厅场景拍摄镜头 ${index + 1}`,
+    type: '中景',
+    duration: '3s',
+    line: `第 ${index + 1} 句旁白`,
+  }));
+  const script = makeNode('batch-script', 'scriptGenerator', {
+    title: '十镜脚本',
+    scriptShots: shots,
+    scriptCount: shots.length,
+    selectedAssets: [
+      { id: 'a1', name: '产品主角', type: 'character', previewUrl: '/character.png' },
+      { id: 'a2', name: '客厅场景', type: 'scene', previewUrl: '/scene.png' },
+    ],
+    assetRefs: { '产品主角': '/character.png', '客厅场景': '/scene.png' },
+    shotPrompts: {
+      1: { imagePrompt: '@产品主角 第一镜提示词', videoPrompt: '@产品主角 第一镜视频提示词' },
+    },
+  });
+  store.setState({ nodes: [script], edges: [], past: [], future: [] });
+
+  const storyboards = store.getState().createShotBatch(script.id, 'storyboard');
+  assert.equal(storyboards.length, 10);
+  const storyboardNodes = store.getState().nodes.filter(node => node.data.kind === 'storyboard');
+  assert.equal(storyboardNodes.length, 10);
+  assert.equal(new Set(storyboardNodes.map(node => node.data.batchGroupId)).size, 1);
+  assert.deepEqual(storyboardNodes.map(node => node.data.shotNumber).sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.ok(storyboardNodes.every(node => node.data.assetUrl), 'asset references become visible node covers');
+  assert.match(storyboardNodes[0].data.prompt, /@产品主角/);
+  assert.match(storyboardNodes[0].data.prompt, /@客厅场景/, 'missing selected asset mentions are appended');
+
+  const videos = store.getState().createShotBatch(script.id, 'video');
+  assert.equal(videos.length, 10);
+  const videoNodes = store.getState().nodes.filter(node => node.data.kind === 'video');
+  assert.equal(videoNodes.length, 10);
+  assert.equal(new Set(videoNodes.map(node => node.data.batchGroupId)).size, 1);
+  assert.notEqual(videoNodes[0].data.batchGroupId, storyboardNodes[0].data.batchGroupId);
+  assert.equal(store.getState().edges.filter(edge => edge.target.startsWith('video-')).length, 10);
+
+  store.getState().createShotBatch(script.id, 'storyboard');
+  assert.equal(store.getState().nodes.filter(node => node.data.kind === 'storyboard').length, 10, 'regeneration replaces the existing storyboard group');
+});
 let savedStorageDescriptor;
 let memoryStorage;
 
@@ -457,6 +502,43 @@ for (const removal of ['deleteSelection', 'onNodesChange']) {
     assert.deepEqual(graph(), after);
   });
 }
+
+test('removing one resource reference also disconnects only that edge and can be undone', () => {
+  const effect = makeNode('effect-water', 'effect', {
+    title: '水花慢动作',
+    resourceCoverUrl: '/water.png',
+  });
+  const product = makeNode('product-keep', 'product', { title: '产品主图' });
+  const video = makeNode('video-target', 'video', {
+    referenceNodeIds: [effect.id, product.id],
+    referenceLabels: [effect.data.title, product.data.title],
+    referenceMarks: [
+      { nodeId: effect.id, nodeTitle: effect.data.title, parts: ['水花'] },
+      { nodeId: product.id, nodeTitle: product.data.title, parts: ['包装'] },
+    ],
+  });
+  store.setState({
+    nodes: [effect, product, video],
+    edges: [
+      { id: 'effect-video', source: effect.id, target: video.id },
+      { id: 'product-video', source: product.id, target: video.id },
+    ],
+  });
+  const before = graph();
+  const historyBefore = store.getState().past.length;
+
+  store.getState().removeReferenceConnection(video.id, effect.id);
+
+  const target = nodeById(video.id);
+  assert.deepEqual(target.data.referenceNodeIds, [product.id]);
+  assert.deepEqual(target.data.referenceLabels, [product.data.title]);
+  assert.deepEqual(target.data.referenceMarks.map(mark => mark.nodeId), [product.id]);
+  assert.deepEqual(store.getState().edges.map(edge => edge.id), ['product-video']);
+  assert.equal(store.getState().past.length, historyBefore + 1);
+
+  store.getState().undo();
+  assert.deepEqual(graph(), before);
+});
 
 test('React Flow selection and position changes do not create removal history or destroy references', () => {
   const targetId = seedTarget();

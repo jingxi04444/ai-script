@@ -6,22 +6,35 @@ import lombok.Data;
 
 @Data
 public class SceneNoticeSaveDTO {
-    private Integer perSceneCap;
-    private Integer sceneCount;
     private List<SceneSettingDTO> scenes;
-    private List<ManualModelDTO> manualModels;
-    private Map<String, Integer> aiImageCounts;
-    private Map<String, String> rowNotes;
     private String shootDate;
     private String coordinator;
     private String photographer;
     private String actor;
 
+    /**
+     * Legacy fields retained so drafts written before explicit script selection still deserialize.
+     * New clients only send {@link #scenes}.
+     */
+    @Deprecated
+    private Integer perSceneCap;
+    @Deprecated
+    private Integer sceneCount;
+    @Deprecated
+    private List<ManualModelDTO> manualModels;
+    @Deprecated
+    private Map<String, Integer> aiImageCounts;
+    @Deprecated
+    private Map<String, String> rowNotes;
+
     @Data
     public static class SceneSettingDTO {
+        private String id;
         private String name;
         private String imageUrl;
         private String note;
+        private Integer plannedScriptCount;
+        private List<String> scriptIds;
     }
 
     @Data

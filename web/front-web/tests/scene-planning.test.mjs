@@ -8,86 +8,79 @@ const source = await readFile(new URL('../src/pages/Workspace/ScenePlanning/scen
 const compiled = ts.transpileModule(source, {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2020 },
 }).outputText;
-const { buildScenePlan, minimumSceneCount, modelsFromProject, sceneSettingAt } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
+const {
+  buildNoticePlan,
+  buildSceneScripts,
+  formatNoticeCsv,
+  normalizeSceneDrafts,
+  validateScenes,
+} = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`);
 
-const models = [
-  { id: 'a', name: 'A', targetCount: 30 },
-  { id: 'b', name: 'B', targetCount: 20 },
-  { id: 'c', name: 'C', targetCount: 30 },
-  { id: 'd', name: 'D', targetCount: 20 },
+const briefs = [
+  { id: 'b1', name: '甲产品', productName: '甲产品', productModel: 'A型号' },
+  { id: 'b2', name: '乙产品', productName: '乙产品', productModel: 'B型号' },
 ];
-const input = (patch = {}) => ({
-  perSceneCap: 10, sceneCount: 3, models,
-  scenes: [sceneSettingAt(0), sceneSettingAt(1), sceneSettingAt(2)], ...patch,
+const scripts = [
+  { id: 's1', name: '脚本一', briefId: 'b1', status: 'approved' },
+  { id: 's2', name: '脚本二', briefId: 'b1', status: 'draft' },
+  { id: 's3', name: '脚本三', briefId: 'b2', status: 'approved' },
+];
+const scene = (patch = {}) => ({
+  id: 'scene-1', name: '白色系厨房', imageUrl: '/scene-planning/a.jpg',
+  plannedScriptCount: 5, scriptIds: [], note: '', ...patch,
 });
 
-test('100 scripts across four models fit exactly three scenes with 10 per model per scene', () => {
-  const plan = buildScenePlan(input());
-  assert.equal(plan.error, undefined);
-  assert.equal(plan.minimumScenes, 3);
-  assert.equal(plan.totalScripts, 100);
-  assert.equal(plan.scenes.length, 3);
-  assert.deepEqual(plan.scenes.map(scene => scene.totalCount), [34, 33, 33]);
-  for (const scene of plan.scenes) for (const assignment of scene.assignments) assert.ok(assignment.count <= 10);
-  assert.equal(plan.blankAssets, 3);
-  assert.equal(plan.productAssets, 12);
-  assert.equal(plan.plannedImages, 15);
-  assert.equal(plan.reusedImages, 185);
-  assert.equal(plan.totalAiImages, 100);
-  assert.ok(plan.scenes.every(scene => scene.assignments.every(row => row.aiImageCount === row.count)));
+test('scenes keep an explicit quota and group selected scripts by product model', () => {
+  const options = buildSceneScripts(scripts, briefs);
+  const plan = buildNoticePlan([scene({ scriptIds: ['s1', 's2', 's3'] })], options);
+  assert.equal(plan.rows.length, 1);
+  assert.equal(plan.totalPlanned, 5);
+  assert.equal(plan.totalSelected, 3);
+  assert.equal(plan.rows[0].selectedCount, 3);
+  assert.equal(plan.rows[0].overLimit, false);
+  assert.deepEqual(plan.rows[0].models.map(model => [model.name, model.count]), [['A型号', 2], ['B型号', 1]]);
+  assert.equal(validateScenes([scene({ scriptIds: ['s1', 's2', 's3'] })]), '');
 });
 
-test('AI output targets can be adjusted per scene and product without changing script allocation', () => {
-  const plan = buildScenePlan(input({ aiImageCounts: { 'S1-a': 12, 'S2-b': 0 }, rowNotes: { 'S1-a': 'A 产品近景' } }));
-  assert.equal(plan.error, undefined);
-  assert.equal(plan.totalScripts, 100);
-  assert.equal(plan.totalAiImages, 95);
-  assert.equal(plan.scenes[0].assignments.find(row => row.modelId === 'a').aiImageCount, 12);
-  assert.equal(plan.scenes[1].assignments.find(row => row.modelId === 'b').aiImageCount, 0);
-  assert.equal(plan.scenes[0].assignments.find(row => row.modelId === 'a').note, 'A 产品近景');
-  assert.equal(plan.scenes[0].assignments.find(row => row.modelId === 'b').note, '');
+test('a scene cannot exceed its planned script count', () => {
+  const options = buildSceneScripts(scripts, briefs);
+  const over = scene({ plannedScriptCount: 2, scriptIds: ['s1', 's2', 's3'] });
+  const plan = buildNoticePlan([over], options);
+  assert.equal(plan.rows[0].overLimit, true);
+  assert.equal(plan.overLimitScenes, 1);
+  assert.match(validateScenes([over]), /超过计划/);
 });
 
-test('a scene limit below the arithmetic minimum blocks an invalid notice board', () => {
-  assert.equal(minimumSceneCount(models, 10), 3);
-  const plan = buildScenePlan(input({ sceneCount: 2 }));
-  assert.match(plan.error, /至少需要 3 个场景/);
-  assert.equal(plan.scenes.length, 0);
+test('one script cannot be assigned to two scenes', () => {
+  const options = buildSceneScripts(scripts, briefs);
+  const first = scene({ scriptIds: ['s1', 's2'] });
+  const second = scene({ id: 'scene-2', name: '黑白厨房', scriptIds: ['s1', 's3'] });
+  assert.match(validateScenes([first, second]), /同一条脚本/);
+  const plan = buildNoticePlan([first, second], options);
+  assert.equal(plan.rows[0].selectedCount, 2);
+  assert.equal(plan.rows[1].selectedCount, 1);
+  assert.equal(plan.totalSelected, 3);
 });
 
-test('uneven quantities distribute deterministically without exceeding the cap', () => {
-  const plan = buildScenePlan(input({ models: [{ id: 'x', name: 'X', targetCount: 23 }] }));
-  assert.deepEqual(plan.scenes.map(scene => scene.totalCount), [8, 8, 7]);
-  assert.deepEqual(plan.scenes.map(scene => scene.assignments[0].productAssetKey), ['S1-x', 'S2-x', 'S3-x']);
+test('the notice table exports the five shooting columns in order', () => {
+  const options = buildSceneScripts(scripts, briefs);
+  const plan = buildNoticePlan([scene({ scriptIds: ['s1', 's3'], note: '侧吸油烟机' })], options);
+  const csv = formatNoticeCsv(plan.rows, '厨房项目');
+  const lines = csv.replace(/^\ufeff/, '').split('\r\n');
+  assert.deepEqual(lines.at(-2).split(','), ['"片场号"', '"场景规划贴图"', '"产品型号"', '"总数量"', '"备注"']);
+  assert.deepEqual(lines.at(-1).split(','), [
+    '"1号-白色系厨房"', '"/scene-planning/a.jpg"', '"A型号 × 1 / B型号 × 1"', '"5"', '"侧吸油烟机"',
+  ]);
 });
 
-test('every selected scene retains each product, even when its script allocation is zero', () => {
-  const plan = buildScenePlan(input({ sceneCount: 4, models: [{ id: 'x', name: 'X', targetCount: 2 }] }));
-  assert.equal(plan.blankAssets, 4);
-  assert.equal(plan.productAssets, 4);
-  assert.equal(plan.scenes[2].totalCount, 0);
-  assert.equal(plan.scenes[2].assignments.length, 1);
-  assert.equal(plan.scenes[2].assignments[0].aiImageCount, 1);
-});
-
-test('distinct Brief products remain distinct even with the same model name', () => {
-  const products = modelsFromProject([
-    { id: 'brief-1', name: '甲产品', productName: '甲产品', productModel: 'X1' },
-    { id: 'brief-2', name: '乙产品', productName: '乙产品', productModel: 'X1' },
-  ], [{ id: 'script-1', briefId: 'brief-1' }]);
-  assert.equal(products.length, 2);
-  assert.deepEqual(products.map(product => product.targetCount), [1, 0]);
-  const plan = buildScenePlan(input({ models: products }));
-  assert.equal(plan.scenes.length, 3);
-  assert.equal(plan.scenes[0].assignments.length, 2);
-  assert.equal(plan.scenes[0].assignments[0].productName, '甲产品');
-  assert.equal(plan.scenes[0].assignments[1].productName, '乙产品');
-  assert.equal(plan.totalAiImages, 6);
-});
-
-test('invalid counts and duplicate IDs are rejected', () => {
-  assert.match(buildScenePlan(input({ perSceneCap: 0 })).error, /上限/);
-  assert.match(buildScenePlan(input({ models: [{ id: 'x', name: 'A', targetCount: 1 }, { id: 'x', name: 'a', targetCount: 1 }] })).error, /不能重复/);
-  assert.match(buildScenePlan(input({ models: [{ id: 'x', name: 'X', targetCount: -1 }] })).error, /整数/);
-  assert.match(buildScenePlan(input({ aiImageCounts: { 'S1-a': -1 } })).error, /AI 生图张数/);
+test('legacy scene drafts keep their scene definitions but start with no scripts', () => {
+  const legacy = normalizeSceneDrafts([{ name: '旧场景', imageUrl: '/old.jpg', note: '旧备注' }]);
+  assert.equal(legacy.length, 1);
+  assert.equal(legacy[0].name, '旧场景');
+  assert.equal(legacy[0].imageUrl, '/old.jpg');
+  assert.equal(legacy[0].plannedScriptCount, 10);
+  assert.deepEqual(legacy[0].scriptIds, []);
+  const restored = normalizeSceneDrafts([{ id: 's', name: '新场景', imageUrl: '', note: '', plannedScriptCount: 8, scriptIds: ['s1'] }]);
+  assert.equal(restored[0].plannedScriptCount, 8);
+  assert.deepEqual(restored[0].scriptIds, ['s1']);
 });

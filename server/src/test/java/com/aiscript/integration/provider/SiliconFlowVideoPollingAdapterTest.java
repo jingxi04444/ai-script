@@ -84,6 +84,25 @@ class SiliconFlowVideoPollingAdapterTest {
         assertTrue(exception.getMessage().contains("content policy"));
     }
 
+    @Test
+    void mapsCanvasSizeSeedAndNegativePrompt() {
+        SiliconFlowVideoPollingAdapter adapter = adapter(request -> response("{\"status\":\"InQueue\"}"));
+
+        Map<String, Object> payload = adapter.submissionPayload(
+            provider(),
+            "城市夜景",
+            "ignored",
+            java.util.List.of(),
+            Map.of("aspectRatio", "9:16", "seed", 24, "negativePrompt", "低清晰度")
+        );
+
+        assertEquals("Wan-AI/Wan2.2-T2V-A14B", payload.get("model"));
+        assertEquals("城市夜景", payload.get("prompt"));
+        assertEquals("720x1280", payload.get("image_size"));
+        assertEquals(24L, payload.get("seed"));
+        assertEquals("低清晰度", payload.get("negative_prompt"));
+    }
+
     private SiliconFlowVideoPollingAdapter adapter(SiliconFlowVideoPollingAdapter.HttpTransport transport) {
         SecretProperties properties = new SecretProperties();
         properties.setCipherKey("test-cipher-key");

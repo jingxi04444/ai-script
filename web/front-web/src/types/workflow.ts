@@ -1,6 +1,6 @@
 import type { Edge, Node } from '@xyflow/react';
 import type { DirectorScene } from '../pages/Workspace/VisualCanvas/DirectorStudio/directorScene';
-import type { CreativeResourceImage, CreativeResourceType } from './creativeResource';
+import type { CreativeResourceImage, CreativeResourceType, VoiceProfile } from './creativeResource';
 
 export type WorkflowMode = 'image' | 'video';
 
@@ -20,6 +20,7 @@ export type WorkflowNodeKind =
   | 'batchMaterial'
   | 'result'
   | 'video'
+  | 'audio'
   | 'music'
   | 'voice'
   | 'editor'
@@ -34,6 +35,32 @@ export interface WorkflowReferenceMark {
   parts: string[];
 }
 
+export interface WorkflowUploadedReference {
+  id: string;
+  url: string;
+  name: string;
+  contentType: string;
+}
+
+export interface WorkflowScriptShot {
+  number: number;
+  scene: string;
+  type?: string;
+  duration?: string;
+  line?: string;
+  camera?: string;
+  shotPrompt?: string;
+  sellingPoint?: string;
+}
+
+export interface WorkflowSelectedAsset {
+  id: string;
+  name: string;
+  type: 'character' | 'scene' | 'prop';
+  previewUrl?: string;
+  description?: string;
+}
+
 export interface WorkflowNodeData extends Record<string, unknown> {
   kind: WorkflowNodeKind;
   stage?: 'A' | 'B' | 'C' | 'D' | 'E';
@@ -41,6 +68,27 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   description: string;
   prompt?: string;
   outputText?: string;
+  scriptId?: string;
+  scriptName?: string;
+  scriptCount?: number;
+  scriptShots?: WorkflowScriptShot[];
+  scriptSteps?: Record<string, boolean>;
+  assetPicks?: Record<string, string[]>;
+  assetRefs?: Record<string, string>;
+  selectedAssets?: WorkflowSelectedAsset[];
+  referenceUrls?: string[];
+  shotPrompts?: Record<string, { imagePrompt?: string; videoPrompt?: string }>;
+  /** Prevents a delayed whole-canvas autosave from replacing newer generated prompts. */
+  promptsRevision?: number;
+  /** Prevents a delayed whole-canvas autosave from replacing a completed node result. */
+  resultRevision?: number;
+  batchGroupId?: string;
+  batchGroupKind?: 'storyboard' | 'video';
+  batchGroupSize?: number;
+  batchGroupSourceId?: string;
+  shotNumber?: number;
+  /** 执行失败时的错误信息 */
+  errorMessage?: string;
   model?: string;
   aspectRatio?: string;
   resolution?: string;
@@ -51,6 +99,8 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   referenceNodeIds?: string[];
   referenceLabels?: string[];
   referenceMarks?: WorkflowReferenceMark[];
+  /** Uploaded image references for the current generation node. */
+  uploadedReferences?: WorkflowUploadedReference[];
   /** Video frame roles are independent; generic references remain compatible with existing runners. */
   firstFrameNodeId?: string;
   lastFrameNodeId?: string;
@@ -79,7 +129,21 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   batchSize?: number;
   outputCount?: number;
   durationSeconds?: number;
+  /** Original script duration used to trim the generated video precisely. */
+  targetDurationSeconds?: number;
+  generateAudio?: boolean;
+  watermark?: boolean;
+  format?: string;
+  omniReferenceTaskType?: 'auto' | 'reference' | 'edit' | 'extend';
+  serviceTier?: string;
+  returnLastFrame?: boolean;
+  executionExpiresAfter?: number;
+  priority?: number;
+  draft?: boolean;
   voice?: string;
+  voiceProfile?: VoiceProfile;
+  characterResourceId?: string;
+  audioMode?: 'voice' | 'music';
   speed?: string;
   musicStyle?: string;
   language?: string;
@@ -90,6 +154,7 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   autoLink?: boolean;
   negativePrompt?: string;
   seed?: number;
+  cameraMove?: string;
   executionMode?: 'single' | 'batch';
   progress?: number;
   status: WorkflowNodeStatus;
@@ -99,12 +164,39 @@ export interface WorkflowNodeData extends Record<string, unknown> {
 export type WorkflowNode = Node<WorkflowNodeData, 'workflow'>;
 export type WorkflowEdge = Edge;
 
+/** Normalize older node kinds that no longer match their current canvas role. */
+export const normalizeLegacyAudioNode = (node: WorkflowNode): WorkflowNode => {
+  if (node.data.batchGroupKind === 'storyboard' && node.data.kind === 'storyboard') {
+    return {
+      ...node,
+      data: {
+        ...node.data,
+        kind: 'image',
+        title: /^分镜\s*\d+$/.test(node.data.title) ? node.data.title.replace(/^分镜/, '分镜图片') : node.data.title,
+      },
+    };
+  }
+  if (node.data.kind !== 'music' && node.data.kind !== 'voice') return node;
+  const audioMode = node.data.kind === 'music' ? 'music' : 'voice';
+  return {
+    ...node,
+    data: {
+      ...node.data,
+      kind: 'audio',
+      audioMode,
+      title: audioMode === 'music' ? '背景音乐' : '旁白配音',
+    },
+  };
+};
+
 export interface WorkflowDocument {
   version: 3;
   projectId: string;
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   updatedAt: string;
+  /** True until the exact same graph has been acknowledged by the backend. */
+  dirty?: boolean;
 }
 
 export interface WorkflowNodeDefinition {
@@ -184,11 +276,15 @@ export interface WorkflowModelOption {
   providerName: string;
   platform?: string;
   model: string;
+  /** 该模型支持的参数选项，例如 { resolution: ['1K','2K'], batchSize: [1,2,4] } */
+  params?: Record<string, unknown>;
+  /** 模型固定参数，showInCanvas 决定是否在画布参数面板展示 */
+  modelParams?: Array<Record<string, unknown>>;
 }
 
 export const workflowNodeDefinitions: WorkflowNodeDefinition[] = [
   { kind: 'storyboard', title: '分镜脚本', description: '镜头、画面和对白', group: 'source' },
-  { kind: 'scriptGenerator', title: '脚本生成器', description: '根据需求生成营销脚本', group: 'creative' },
+  { kind: 'scriptGenerator', title: '脚本', description: '生成或引用脚本，并拆成分镜', group: 'creative' },
   { kind: 'text', title: '文本', description: '输入提示词、文案或说明', group: 'creative' },
   { kind: 'character', title: '角色资源', description: '从角色库选择一致的人物形象', group: 'source' },
   { kind: 'style', title: '风格资源', description: '引用光影、质感与美术风格', group: 'source' },
@@ -202,8 +298,9 @@ export const workflowNodeDefinitions: WorkflowNodeDefinition[] = [
   { kind: 'batchMaterial', title: '批量品类素材', description: '批量生产通用品类视频镜头', group: 'generation' },
   { kind: 'result', title: '图片结果', description: '选择并继续创作', group: 'generation' },
   { kind: 'video', title: '卖点视频素材', description: '按分镜提示词生成镜头素材', group: 'generation' },
-  { kind: 'music', title: '音乐模型', description: '生成与节奏匹配的商业音乐', group: 'generation' },
-  { kind: 'voice', title: '配音模型', description: '生成旁白与口播音轨', group: 'generation' },
+  { kind: 'audio', title: '音频节点', description: '生成旁白配音或背景音乐', group: 'generation' },
+  { kind: 'music', title: '音乐模型（旧节点）', description: '兼容历史音乐节点', group: 'generation' },
+  { kind: 'voice', title: '配音模型（旧节点）', description: '兼容历史配音节点', group: 'generation' },
   { kind: 'editor', title: 'AI 剪辑组装', description: '按分镜从素材池组装多条视频', group: 'generation' },
   { kind: 'export', title: '批量成片', description: '渲染并导出 10–20 条成片', group: 'generation' },
   { kind: 'note', title: '文本', description: '直接输入或承接上游文本', group: 'utility' },
@@ -214,11 +311,10 @@ export const createWorkflowNodeData = (kind: WorkflowNodeKind): WorkflowNodeData
   const defaults: Partial<Record<WorkflowNodeKind, Partial<WorkflowNodeData>>> = {
     storyboard: { stage: 'C', prompt: '前 3 秒建立痛点，中段演示核心卖点，结尾给出购买理由与行动指令。' },
     scriptGenerator: {
-      model: '商业短视频脚本模型',
       durationSeconds: 30,
       prompt: '',
     },
-    text: { prompt: '', model: 'GVLM 3.1' },
+    text: { prompt: '' },
     character: { stage: 'B', skillCode: 'resource.character' },
     style: { stage: 'A', skillCode: 'resource.style' },
     effect: { stage: 'D', skillCode: 'resource.effect' },
@@ -239,7 +335,6 @@ export const createWorkflowNodeData = (kind: WorkflowNodeKind): WorkflowNodeData
     },
     image: {
       stage: 'A',
-      model: 'Lib Image',
       aspectRatio: '16:9',
       quality: '高画质',
       resolution: '4K',
@@ -259,25 +354,43 @@ export const createWorkflowNodeData = (kind: WorkflowNodeKind): WorkflowNodeData
     result: {},
     video: {
       stage: 'D',
-      model: '高质量图生视频模型',
       aspectRatio: '9:16',
-      batchSize: 16,
-      durationSeconds: 5,
+      resolution: '720p',
+      batchSize: 1,
+      durationSeconds: 8,
+      generateAudio: true,
+      format: 'mp4',
+      watermark: false,
+      omniReferenceTaskType: 'auto',
+      serviceTier: 'default',
+      returnLastFrame: false,
+      draft: false,
       executionMode: 'batch',
       prompt: '镜头运动自然，产品主体稳定，不改变包装文字、Logo 与结构。',
     },
+    audio: {
+      stage: 'E',
+      audioMode: 'voice',
+      voice: '',
+      speed: '1.05x',
+      audioFormat: 'mp3',
+      audioSampleRate: '24k',
+      musicStyle: '轻快高级 / 120 BPM',
+      durationSeconds: 30,
+      prompt: '读取脚本中的旁白与口播文本，按镜头时长自动调整停顿和语速。',
+    },
     music: {
       stage: 'E',
-      model: '商业音乐生成模型',
       musicStyle: '轻快高级 / 120 BPM',
       durationSeconds: 30,
       prompt: '前 3 秒有抓人的节奏点，中段稳定推进，结尾保留品牌落版空间。',
     },
     voice: {
       stage: 'E',
-      model: '自然口播配音模型',
-      voice: '年轻女声·清透',
+      voice: '',
       speed: '1.05x',
+      audioFormat: 'mp3',
+      audioSampleRate: '24k',
       prompt: '读取脚本中的旁白与口播文本，按镜头时长自动调整停顿和语速。',
     },
     editor: {

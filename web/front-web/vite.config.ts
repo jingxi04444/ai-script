@@ -11,8 +11,14 @@ export default defineConfig({
   },
   server: {
     port: 4000,
+    open: true,
+    host: true,
     proxy: {
       '/api': {
+        target: 'http://localhost:8080',
+        changeOrigin: true,
+      },
+      '/uploads': {
         target: 'http://localhost:8080',
         changeOrigin: true,
       },

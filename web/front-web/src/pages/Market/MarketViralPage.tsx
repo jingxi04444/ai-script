@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { message } from 'antd';
+import { message, Pagination } from 'antd';
 import {
   ArrowLeftOutlined,
   CloseOutlined,
@@ -25,6 +25,8 @@ import './market-viral-page.css';
 
 type PlatformFilter = 'all' | MarketViralPlatform;
 type ResultView = 'all' | 'favorites';
+
+const PAGE_SIZE = 10;
 
 const platformName = (platform: MarketViralPlatform) => platform === 'douyin' ? '抖音' : '小红书';
 
@@ -53,6 +55,7 @@ const MarketViralPage = () => {
   const [platformFilter, setPlatformFilter] = useState<PlatformFilter>('all');
   const [resultView, setResultView] = useState<ResultView>('all');
   const [keyword, setKeyword] = useState('');
+  const [page, setPage] = useState(1);
   const [videos, setVideos] = useState<MarketViralVideo[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -77,8 +80,8 @@ const MarketViralPage = () => {
       setLoading(true);
       setLoadFailed(false);
       marketViralApi.list({
-        page: 1,
-        pageSize: 50,
+        page,
+        pageSize: PAGE_SIZE,
         category,
         platform: platformFilter === 'all' ? undefined : platformFilter,
         keyword: keyword.trim() || undefined,
@@ -86,6 +89,11 @@ const MarketViralPage = () => {
       }, controller.signal)
         .then((result) => {
           if (controller.signal.aborted) return;
+          const pages = result.pages || Math.max(1, Math.ceil((result.total || 0) / PAGE_SIZE));
+          if (page > pages) {
+            setPage(pages);
+            return;
+          }
           setVideos(Array.isArray(result.list) ? result.list : []);
           setTotal(result.total || 0);
         })
@@ -103,7 +111,7 @@ const MarketViralPage = () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [category, keyword, platformFilter, reloadVersion, resultView]);
+  }, [category, keyword, page, platformFilter, reloadVersion, resultView]);
 
   const pollRefresh = (taskId: string, targetCategory: string, attempt = 0) => {
     if (!aliveRef.current) return;
@@ -124,6 +132,7 @@ const MarketViralPage = () => {
             // Refresh state is diagnostic only; a successful task still reloads results.
           }
           setCategory(targetCategory);
+          setPage(1);
           setRefreshing(false);
           setRefreshProgress(100);
           message.success(`「${targetCategory}」爆款已抓取${resultSummary}`);
@@ -215,6 +224,11 @@ const MarketViralPage = () => {
       ));
       if (resultView === 'favorites' && !result.favorited) {
         setTotal((current) => Math.max(0, current - 1));
+      if (videos.length === 1 && page > 1) {
+        setPage((current) => Math.max(1, current - 1));
+      } else {
+        setReloadVersion((value) => value + 1);
+      }
       }
       message.success(result.favorited ? '已收藏爆款链接' : '已取消收藏');
     } catch {
@@ -267,9 +281,9 @@ const MarketViralPage = () => {
             />
           </label>
           <div className="market-viral-platform-select" role="group" aria-label="选择平台">
-            <button type="button" className={platformFilter === 'all' ? 'active' : ''} onClick={() => setPlatformFilter('all')}>全部平台</button>
-            <button type="button" className={platformFilter === 'douyin' ? 'active' : ''} onClick={() => setPlatformFilter('douyin')}>抖音</button>
-            <button type="button" className={platformFilter === 'xiaohongshu' ? 'active' : ''} onClick={() => setPlatformFilter('xiaohongshu')}>小红书</button>
+            <button type="button" className={platformFilter === 'all' ? 'active' : ''} onClick={() => { setPlatformFilter('all'); setPage(1); }}>全部平台</button>
+            <button type="button" className={platformFilter === 'douyin' ? 'active' : ''} onClick={() => { setPlatformFilter('douyin'); setPage(1); }}>抖音</button>
+            <button type="button" className={platformFilter === 'xiaohongshu' ? 'active' : ''} onClick={() => { setPlatformFilter('xiaohongshu'); setPage(1); }}>小红书</button>
           </div>
           <button className="market-viral-fetch" type="button" disabled={refreshing} onClick={() => void startRefresh()}>
             <ReloadOutlined spin={refreshing} />
@@ -287,14 +301,21 @@ const MarketViralPage = () => {
         <section className="market-viral-results" aria-live="polite">
           <header>
             <div className="market-viral-result-tabs">
-              <button type="button" className={resultView === 'all' ? 'active' : ''} onClick={() => setResultView('all')}>全部结果</button>
-              <button type="button" className={resultView === 'favorites' ? 'active' : ''} onClick={() => setResultView('favorites')}>
+              <button type="button" className={resultView === 'all' ? 'active' : ''} onClick={() => { setResultView('all'); setPage(1); }}>全部结果</button>
+              <button type="button" className={resultView === 'favorites' ? 'active' : ''} onClick={() => { setResultView('favorites'); setPage(1); }}>
                 <HeartFilled />我的收藏
               </button>
             </div>
             <label className="market-viral-result-search">
               <SearchOutlined />
-              <input value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="搜索标题、作者或标签" />
+              <input
+                value={keyword}
+                onChange={(event) => {
+                  setKeyword(event.target.value);
+                  setPage(1);
+                }}
+                placeholder="搜索标题、作者或标签"
+              />
             </label>
           </header>
 
@@ -319,7 +340,7 @@ const MarketViralPage = () => {
               {videos.map((video, index) => (
                 <article className="market-viral-item" key={video.id}>
                   <div className={`market-viral-rank${index < 3 ? ' top' : ''}`}>
-                    <strong>{String(index + 1).padStart(2, '0')}</strong>
+                    <strong>{String((page - 1) * PAGE_SIZE + index + 1).padStart(2, '0')}</strong>
                   </div>
                   <button
                     type="button"
@@ -374,6 +395,18 @@ const MarketViralPage = () => {
               ))}
             </div>
           )}
+          {!loading && !loadFailed && total > PAGE_SIZE ? (
+            <nav className="market-viral-pagination" aria-label="爆款列表分页">
+              <Pagination
+                current={page}
+                pageSize={PAGE_SIZE}
+                total={total}
+                showSizeChanger={false}
+                showQuickJumper={false}
+                onChange={setPage}
+              />
+            </nav>
+          ) : null}
         </section>
       </section>
 
